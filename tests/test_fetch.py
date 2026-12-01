@@ -823,6 +823,17 @@ def test_decode_json_reads_utf8_explicitly() -> None:
     assert fetch.decode_json(_result(payload)) == {"t": text}
 
 
+def test_decode_json_replaces_a_lone_surrogate_wherever_it_sits() -> None:
+    body = rb'{"t": "a\ud83d", "l": ["x\ude00", {"k\ud83d": 1}], "n": 5}'
+    assert fetch.decode_json(_result(body)) == {
+        "t": "a\ufffd", "l": ["x\ufffd", {"k\ufffd": 1}], "n": 5}
+
+
+def test_decode_json_keeps_a_valid_surrogate_pair_and_plain_non_ascii() -> None:
+    body = rb'{"t": "\ud83d\ude00 caf\u00e9"}'
+    assert fetch.decode_json(_result(body)) == {"t": "\U0001f600 caf\u00e9"}
+
+
 @pytest.mark.parametrize(
     "body",
     [b"\xff\xfe\x00bad", b"Not Found", b"", b"{", b"[" * 200000],

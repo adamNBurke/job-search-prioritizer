@@ -586,6 +586,19 @@ def test_years_asked_ignores_company_boilerplate(description, expected):
     assert scoring.years_asked(description) == expected
 
 
+@pytest.mark.parametrize("description, expected", [
+    ("Requirements\n10+ years of experience building our platform", 10),
+    ("About the role\nWe build things.\nRequirements\n10+ years of experience with our stack\n"
+     "Great communication", 10),
+    ("5+ years of experience in our industry", 5),
+    ("Our team brings 30 years of experience.", None),
+    ("Requirements\n3 years of experience in sales\n\nAbout us\n"
+     "With over 20 years of experience in the industry, we serve clients.", 3),
+])
+def test_a_years_ask_that_says_our_after_the_years_is_still_an_ask(description, expected):
+    assert scoring.years_asked(description) == expected
+
+
 def test_years_asked_stops_at_the_requirements_not_the_company_boast_after_them():
     # A company-voice line inside the scoped section asks nothing of the reader.
     description = ("Requirements\n- 3 years of experience in operations\n\nAbout us\n"
@@ -666,6 +679,15 @@ def test_a_years_ask_above_your_years_plus_two_holds_the_role_even_with_no_level
     scored = score(facts, cap_config(years=9))
     assert scored.tier_cap == "B"
     assert scored.cap_reasons == ["the description asks for 12 years and you have 9"]
+
+
+def test_a_years_ask_that_says_our_after_the_years_holds_the_role():
+    facts = facts_for(title="Benefits Program Manager",
+                      description_text="Build robots.\nRequirements\n"
+                                       "10+ years of experience building our platform")
+    scored = score(facts, cap_config(years=5))
+    assert scored.tier_cap == "B"
+    assert scored.cap_reasons == ["the description asks for 10 years and you have 5"]
 
 
 def test_a_years_ask_inside_the_plus_two_tolerance_is_not_capped():

@@ -599,7 +599,8 @@ _REQUIREMENTS_HEADING = re.compile(
     r"|what you(?:['\u2019]ll| will)? (?:need|bring)|what we(?:['\u2019]re| are) looking for"
     r"|about you|who you are|must[- ]haves?|you have)\W*$", re.IGNORECASE)
 _SEGMENTS = re.compile(r"(?<=[.!?])\s+|\n+")
-_COMPANY_VOICE = re.compile(r"\b(?:we|we['\u2019]ve|we['\u2019]re|our|us)\b", re.IGNORECASE)
+_WE_VOICE = re.compile(r"\b(?:we|we['\u2019]ve|we['\u2019]re)\b", re.IGNORECASE)
+_OUR_VOICE = re.compile(r"\b(?:our|us)\b", re.IGNORECASE)
 _ASKING = re.compile(
     r"\b(?:you|your|candidates?|applicants?|required?|requires?|must|minimum|at least|"
     r"qualifications?|looking for|seeking|ideal)\b", re.IGNORECASE)
@@ -608,10 +609,15 @@ _ASKING = re.compile(
 def _years_in(segments: list[str], skip_boilerplate: bool) -> list[int]:
     found: list[int] = []
     for segment in segments:
-        if skip_boilerplate and _COMPANY_VOICE.search(segment) and not _ASKING.search(segment):
+        boilerplate = skip_boilerplate and not _ASKING.search(segment)
+        if boilerplate and _WE_VOICE.search(segment):
             continue  # "With over 20 years of experience in the industry, we serve ..."
-        found += [int(m.group(1)) for pattern in (_YEARS_OF_EXPERIENCE, _AT_LEAST_YEARS)
-                  for m in pattern.finditer(segment)]
+        for pattern in (_YEARS_OF_EXPERIENCE, _AT_LEAST_YEARS):
+            for m in pattern.finditer(segment):
+                # "Our team brings 30 years" boasts; "10+ years building our platform" asks.
+                if boilerplate and _OUR_VOICE.search(segment, 0, m.start()):
+                    continue
+                found.append(int(m.group(1)))
     return found
 
 
@@ -620,8 +626,10 @@ def years_asked(description: str) -> int | None:
 
     Years under a requirements-style heading ("Requirements", "Qualifications", "About you")
     are read alone when there are any. Otherwise every sentence counts except one that speaks
-    for the company ("we", "our") without asking anything of the reader, so a line such as
-    "With over 20 years of experience in the industry, we serve clients" is not an ask.
+    for the company without asking anything of the reader: one holding "we", or a years phrase
+    that follows "our" or "us". "With over 20 years of experience, we serve clients" and "Our
+    team brings 30 years of experience" are not asks; "10+ years of experience building our
+    platform" is.
     """
     lines = unicodedata.normalize("NFKC", description).split("\n")
     for index, line in enumerate(lines):

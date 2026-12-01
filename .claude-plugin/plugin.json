@@ -1,6 +1,6 @@
 {
   "name": "job-search-prioritizer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Rank open jobs against your own criteria and see which to apply to first. Works alongside career-ops.",
   "author": {
     "name": "Adam N. Burke",

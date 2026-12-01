@@ -2,6 +2,17 @@
 
 This file lists what changed in each release of job-search-prioritizer, newest first.
 
+## 1.0.1 - 2026-12-01
+
+Four fixes from a review of the 1.0.0 code.
+
+### Fixed
+
+- A scan no longer stops when one posting holds a broken character, such as half of an emoji. The character is replaced and the scan goes on.
+- A requirement such as "10+ years of experience building our platform" is now read as a years ask. Before, the word "our" made the tool skip it, so a role asking for far more experience than you have could reach tier A.
+- Starting a letter again for the same role no longer writes over your earlier answers and draft. The letter skill reads them first and asks whether to continue or start over.
+- The maintainer tool `tools/export_public.py --into` now refuses a folder that is not a clone of this repository.
+
 ## 1.0.0 - 2026-11-24
 
 The first release.

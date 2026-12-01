@@ -24,6 +24,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import re
 import socket
 import threading
 import time
@@ -403,8 +404,22 @@ def fetch(
     )
 
 
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _scrub(value: object) -> object:
+    # json.loads accepts "\ud83d" and returns a str that cannot be written as UTF-8.
+    if isinstance(value, str):
+        return _LONE_SURROGATE.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    if isinstance(value, dict):
+        return {_scrub(key): _scrub(item) for key, item in value.items()}
+    return value
+
+
 def decode_json(result: FetchResult) -> object:
     try:
-        return json.loads(result.body.decode("utf-8"))
+        return _scrub(json.loads(result.body.decode("utf-8")))
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise FetchError("the board returned data that is not valid JSON") from None

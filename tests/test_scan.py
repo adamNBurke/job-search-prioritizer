@@ -190,6 +190,14 @@ def test_duplicates_merge_to_the_lowest_role_id_and_the_senior_title_stays(make_
     assert ACME + "102" not in roles
 
 
+def test_a_lone_surrogate_in_a_posting_title_does_not_end_the_scan(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    web = Web({"acme-robotics": gh((101, "Data Analyst \ud83d", "New York, NY"))})
+    env.scan(web)
+    row = json.loads(env.read("scans/2026-11-17/postings.jsonl").decode("utf-8"))
+    assert row["title"] == "Data Analyst \ufffd"
+
+
 def test_funnel_identity_holds_in_scan_meta_and_in_the_rank_input(make_env):
     env = make_env([board("greenhouse", "acme-robotics")])
     web = Web({"acme-robotics": gh(

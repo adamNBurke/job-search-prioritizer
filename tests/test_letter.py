@@ -36,6 +36,13 @@ ANSWERS = (
     "## Why this company?\n"
     "Your team ships warehouse tools that people actually use. I want to work close to the floor.\n"
 )
+FIRST_NEXT = ("Ask the user the letter questions and save their answers to answers.md in that "
+              "folder.")
+EARLIER_NEXT = (
+    "Earlier work exists for this role. Read answers.md and draft.md in that folder, then ask the "
+    "user with the picker whether to continue or start over. To continue, keep what is in "
+    "answers.md, draft.md and fixes.json and add to it. Replace those files only if the user "
+    "chooses to start over.")
 ROLE_FIELDS = {"title": "Operations Analyst", "company": "Acme Robotics",
                "url_apply": "https://example.com/jobs/7000001"}
 TRACED_DRAFT = (
@@ -103,6 +110,7 @@ def test_letter_start_writes_role_and_posting_and_keeps_user_files(casey):
     target = casey.folder / "applications" / key
     assert out["command"] == "letter-start" and out["data"]["folder"] == f"applications/{key}"
     assert out["data"]["has_answers"] is False and out["data"]["has_draft"] is False
+    assert out["next"] == FIRST_NEXT
     assert (target / "role.json").is_file() and (target / "posting.txt").is_file()
     facts = json.loads((target / "role.json").read_text(encoding="utf-8"))
     assert facts["role_id"] == role["role_id"] and facts["schema_version"] == 1
@@ -116,7 +124,19 @@ def test_letter_start_writes_role_and_posting_and_keeps_user_files(casey):
               for name in ("answers.md", "draft.md", "fixes.json", "role.json", "posting.txt")}
     again = casey.cli("letter-start", "--role", role["role_id"])
     assert again["data"]["has_answers"] is True and again["data"]["has_draft"] is True
+    assert again["next"] == EARLIER_NEXT
     assert {name: (target / name).read_bytes() for name in before} == before
+
+
+@pytest.mark.parametrize("name, text", [("answers.md", ANSWERS), ("draft.md", TRACED_DRAFT)])
+def test_letter_start_tells_the_agent_to_ask_when_either_earlier_file_exists(casey, name, text):
+    casey.rank_from_answers()
+    role = tier_roles(casey.ranked_json(), "A", "B")[0]
+    casey.cli("letter-start", "--role", role["role_id"])
+    target = casey.folder / "applications" / letters.role_key(role["role_id"])
+    (target / name).write_text(text, encoding="utf-8")
+    again = casey.cli("letter-start", "--role", role["role_id"])
+    assert again["next"] == EARLIER_NEXT
 
 
 def test_letter_start_refuses_a_role_not_in_the_newest_ranked_file(folder, capsys):

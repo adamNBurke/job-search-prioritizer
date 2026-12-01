@@ -19,6 +19,12 @@ from jobsearch.models import Result
 
 NAME = "letter-start"
 HELP = "Set up the folder for a cover letter beside one ranked role."
+NEXT_FIRST = "Ask the user the letter questions and save their answers to answers.md in that folder."
+NEXT_EARLIER = (
+    "Earlier work exists for this role. Read answers.md and draft.md in that folder, then ask the "
+    "user with the picker whether to continue or start over. To continue, keep what is in "
+    "answers.md, draft.md and fixes.json and add to it. Replace those files only if the user "
+    "chooses to start over.")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -41,5 +47,5 @@ def run(args: argparse.Namespace) -> Result:
               "has_draft": found["has_draft"]},
         wrote=[f"{rel}/{letters.ROLE_FILE}", f"{rel}/{letters.POSTING_FILE}"],
         warnings=warnings,
-        next="Ask the user the letter questions and save their answers to answers.md in that folder.",
+        next=NEXT_EARLIER if found["has_answers"] or found["has_draft"] else NEXT_FIRST,
     )

@@ -49,6 +49,7 @@ QA checklist
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -300,6 +301,31 @@ def commit_fresh(out: Path, files: list[str], name: str, email: str, message: st
         raise ReadBackError("the fresh repository does not hold exactly one commit")
 
 
+def _repository_id(url: str) -> str:
+    url = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip(), flags=re.IGNORECASE)
+    url = re.sub(r"^[^@/]*@", "", url)
+    url = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", url)  # git@host:owner/repo, not host:22/...
+    return re.sub(r"(?:\.git)?/*$", "", url).lower()
+
+
+def _check_origin(repo: Path, clone: Path, env: dict[str, str]) -> None:
+    done = _git(repo, "show", ":.claude-plugin/plugin.json", check=False)
+    try:
+        wanted = json.loads(done.stdout)["repository"] if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        wanted = None
+    if not isinstance(wanted, str) or not wanted.strip():
+        raise ExportError("the source repository has no readable .claude-plugin/plugin.json with a repository")
+    origin = _git(clone, "remote", "get-url", "origin", env=env, check=False)
+    if origin.returncode != 0 or not origin.stdout.strip():
+        raise ExportError("the sync target has no origin remote; clone the public repository and sync into that")
+    if _repository_id(origin.stdout) != _repository_id(wanted):
+        raise ExportError(
+            f"the sync target's origin is {origin.stdout.strip()}, not {wanted}; "
+            "clone the public repository and sync into that"
+        )
+
+
 def sync_into(
     repo: Path, clone: Path, name: str, email: str, message: str, denylist: str | None
 ) -> int:
@@ -313,6 +339,7 @@ def sync_into(
     top = repo_toplevel(repo)
     if clone == top or clone.is_relative_to(top) or top.is_relative_to(clone):
         raise ExportError("the sync target overlaps the development repository")
+    _check_origin(top, clone, env)
     if _git(clone, "status", "--porcelain", env=env).stdout.strip():
         raise ExportError("the sync target has uncommitted changes")
     with tempfile.TemporaryDirectory() as tmp:

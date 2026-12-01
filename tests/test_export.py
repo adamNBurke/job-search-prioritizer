@@ -16,6 +16,7 @@ New allowlist entry? Extend test_allowlist_excludes_private_folders if the inten
 from __future__ import annotations
 
 import ast
+import json
 import re
 import subprocess
 import sys
@@ -29,6 +30,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 TOOLS = REPO / "tools"
 AT = chr(64)
+REMOTE = "https://example.com/owner/repo"
 EMAIL = "1234+example" + AT + "users.noreply.github.com"
 TERM = "Zorblax" + " " + "Testington"
 DENYLIST = [
@@ -82,7 +84,9 @@ def dev(tmp_path):
     put(repo, "notes/secret.md", "an unlisted folder\n")
     put(repo, "src/a.py", "VALUE = 1\n")
     put(repo, "README.md", "A public readme.\n")
-    git(repo, "add", "--", ".planning/PROJECT.md", ".claude/CLAUDE.md", "notes/secret.md", "src/a.py", "README.md")
+    put(repo, ".claude-plugin/plugin.json", json.dumps({"repository": REMOTE}) + "\n")
+    git(repo, "add", "--", ".planning/PROJECT.md", ".claude/CLAUDE.md", "notes/secret.md", "src/a.py", "README.md",
+        ".claude-plugin/plugin.json")
     commit_dev(repo, "init")
     return repo
 
@@ -112,7 +116,7 @@ def tracked(repo: Path) -> list[str]:
 def test_export_unlisted_folder_planning_and_claude_are_absent(dev, tmp_path):
     out = tmp_path / "out"
     files = export_public.export_tree(dev, out)
-    assert files == ["README.md", "src/a.py"]
+    assert files == [".claude-plugin/plugin.json", "README.md", "src/a.py"]
     for private in (".planning", ".claude", "notes"):
         assert not (out / private).exists()
     assert (out / "src" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
@@ -159,7 +163,7 @@ def test_export_with_no_allowlisted_content_is_empty_not_an_error(tmp_path):
 
 def test_export_from_a_subdirectory_still_uses_the_whole_tree(dev, tmp_path):
     files = export_public.export_tree(dev / "src", tmp_path / "out")
-    assert files == ["README.md", "src/a.py"]
+    assert files == [".claude-plugin/plugin.json", "README.md", "src/a.py"]
 
 
 def test_export_out_inside_repo_exits_2(dev, capsys):
@@ -178,7 +182,7 @@ def test_export_non_empty_out_exits_2(dev, tmp_path):
 
 def test_export_out_prints_the_file_count(dev, tmp_path, capsys):
     assert export_public.main(["--repo", str(dev), "--out", str(tmp_path / "out")]) == 0
-    assert "exported 2 files" in capsys.readouterr().out
+    assert "exported 3 files" in capsys.readouterr().out
 
 
 def test_export_refuses_a_python_without_the_tar_data_filter(dev, tmp_path, monkeypatch):
@@ -203,7 +207,7 @@ def test_commit_identity_single_commit_and_no_trailers(dev, denylist, tmp_path):
     body = git(out, "log", "-1", "--format=%B").rstrip("\n")
     assert body == export_public.DEFAULT_MESSAGE
     assert not [line for line in body.splitlines() if re.match(r"^\s*[A-Za-z][A-Za-z-]*\s*:", line)]
-    assert tracked(out) == ["README.md", "src/a.py"]
+    assert tracked(out) == [".claude-plugin/plugin.json", "README.md", "src/a.py"]
 
 
 def test_commit_identity_is_not_overridden_by_global_git_config_or_hooks(dev, denylist, tmp_path, home):
@@ -370,6 +374,7 @@ def make_clone(dev, tmp_path) -> Path:
     clone = tmp_path / "public"
     code = export_public.main(["--repo", str(dev), "--out", str(clone), "--commit", "--author-email", EMAIL])
     assert code == 0
+    git(clone, "remote", "add", "origin", REMOTE)
     return clone
 
 
@@ -412,7 +417,7 @@ def test_into_with_an_empty_export_refuses_and_leaves_the_clone_alone(dev, denyl
     git(wrong, "add", "--", ".planning/x.md")
     code = export_public.main(["--repo", str(wrong), "--into", str(clone), "--author-email", EMAIL])
     assert code == 2
-    assert "export is empty" in capsys.readouterr().err
+    assert "plugin.json" in capsys.readouterr().err  # the empty-export guard is covered below
     assert tracked(clone) == before
     assert git(clone, "rev-list", "--count", "HEAD").strip() == "1"
     assert git(clone, "status", "--porcelain").strip() == ""
@@ -476,6 +481,65 @@ def test_into_cannot_combine_with_out(dev, denylist, tmp_path):
         ["--repo", str(dev), "--into", str(clone), "--out", str(tmp_path / "x"), "--author-email", EMAIL]
     )
     assert code == 2
+
+
+def set_plugin_repository(dev, value) -> None:
+    text = {} if value is None else {"repository": value}
+    put(dev, ".claude-plugin/plugin.json", json.dumps(text) + "\n")
+    git(dev, "add", "--", ".claude-plugin/plugin.json")
+
+
+def refuses_and_changes_nothing(dev, clone, capsys) -> str:
+    before = (tracked(clone), git(clone, "rev-parse", "HEAD"))
+    code = export_public.main(["--repo", str(dev), "--into", str(clone), "--author-email", EMAIL])
+    assert code == 2
+    assert (tracked(clone), git(clone, "rev-parse", "HEAD")) == before
+    assert git(clone, "status", "--porcelain").strip() == ""
+    return capsys.readouterr().err
+
+
+def test_into_a_clone_of_another_repository_exits_2_and_changes_nothing(dev, denylist, tmp_path, capsys):
+    clone = make_clone(dev, tmp_path)
+    git(clone, "remote", "set-url", "origin", "https://example.com/someone/else")
+    err = refuses_and_changes_nothing(dev, clone, capsys)
+    assert REMOTE in err and "https://example.com/someone/else" in err and "clone" in err
+
+
+def test_into_a_clone_with_no_origin_exits_2_and_changes_nothing(dev, denylist, tmp_path, capsys):
+    clone = make_clone(dev, tmp_path)
+    git(clone, "remote", "remove", "origin")
+    assert "origin" in refuses_and_changes_nothing(dev, clone, capsys)
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["no_repository", "empty_repository"])
+def test_into_when_the_source_names_no_repository_exits_2(dev, denylist, tmp_path, capsys, value):
+    clone = make_clone(dev, tmp_path)
+    set_plugin_repository(dev, value)
+    assert "repository" in refuses_and_changes_nothing(dev, clone, capsys)
+
+
+def test_into_when_the_source_has_no_plugin_json_exits_2(dev, denylist, tmp_path, capsys):
+    clone = make_clone(dev, tmp_path)
+    git(dev, "rm", "-q", "--", ".claude-plugin/plugin.json")
+    assert "plugin.json" in refuses_and_changes_nothing(dev, clone, capsys)
+
+
+@pytest.mark.parametrize("origin", [
+    "https://example.com/Owner/Repo",
+    "https://example.com/Owner/Repo.git",
+    "https://example.com/Owner/Repo/",
+    "https://example.com/owner/repo",
+    "git@example.com:Owner/Repo.git",
+    "ssh://git@example.com/Owner/Repo.git",
+])
+def test_into_accepts_the_same_repository_however_the_origin_is_written(dev, denylist, tmp_path, origin):
+    set_plugin_repository(dev, "https://example.com/Owner/Repo")
+    clone = make_clone(dev, tmp_path)
+    git(clone, "remote", "set-url", "origin", origin)
+    put(dev, "src/b.py", "VALUE = 2\n")
+    git(dev, "add", "--", "src/b.py")
+    assert export_public.main(["--repo", str(dev), "--into", str(clone), "--author-email", EMAIL]) == 0
+    assert "src/b.py" in tracked(clone)
 
 
 # ---------------------------------------------------------------------------------------

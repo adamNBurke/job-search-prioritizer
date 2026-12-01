@@ -38,6 +38,7 @@ from pathlib import Path
 import pytest
 from helpers import has_em_dash
 from jobsearch import paths
+from jobsearch.commands.letter_start import NEXT_EARLIER
 from jobsearch.directory import SIZES, STAGES
 from test_skill_shells import SKILL_RUN_ORDER
 from test_skills_lint import SKILLS_DIR, _parse_frontmatter, uv_lines
@@ -832,6 +833,12 @@ REACTIONS = "Invite reactions in the user's own words: cut a line, move a paragr
 
 def _step(name: str, start: str) -> str:
     return next(ln for ln in _skills()[name].splitlines() if ln.startswith(start))
+
+
+def test_the_letter_skill_follows_next_first_when_earlier_work_exists() -> None:
+    step = " ".join(_step("letter", "6. ").split())
+    assert "If `has_answers` or `has_draft` is true, follow `next` first." in step
+    assert "Replace those files only if the user chooses to start over" in NEXT_EARLIER
 
 
 def test_the_letter_skill_shows_the_whole_letter_and_takes_reactions_before_naming_the_file() -> None:
