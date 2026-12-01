@@ -221,7 +221,8 @@ def exclude_word_errors(where: str, words: object, family: dict) -> list[str]:
     errors: list[str] = []
     if len(words) > EXCLUDE_WORDS_MAX:
         errors.append(f"{where}: has more than {EXCLUDE_WORDS_MAX} words.")
-    own = [t for t in family.get("terms", []) if isinstance(t, str)]
+    terms = family.get("terms")
+    own = [t for t in terms if isinstance(t, str)] if isinstance(terms, list) else []
     label = family.get("label", family.get("id", ""))
     seen: set[str] = set()
     for index, word in enumerate(words):

@@ -621,6 +621,15 @@ def test_a_family_exclude_word_with_nothing_to_match_is_refused(word):
                  "has no letters or digits to match")
 
 
+@pytest.mark.parametrize("terms", [5, None])
+def test_a_family_with_exclude_words_and_terms_that_are_not_a_list_gets_a_plain_error(terms):
+    def mutate(data):
+        data["title"]["families"][0]["terms"] = terms
+        data["title"]["families"][0]["exclude"] = ["x"]
+
+    assert_error(errors_after(mutate), "title.families[0].terms", "must be a list")
+
+
 def test_a_family_exclude_list_is_validated():
     def with_words(words):
         def mutate(data):

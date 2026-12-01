@@ -44,7 +44,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jobsearch import fsio, paths
+from jobsearch import fsio, output, paths
 from jobsearch.criteria_build import STATED_PREFIX, carried_exclude, family_rung, first_choice_key
 from jobsearch.directory import BoardEntry
 from jobsearch.errors import UserError
@@ -395,26 +395,28 @@ def check_proposal(proposal: object, evidence: dict, target_titles: list[str]) -
 
 
 def render_view(evidence: dict, views: list[FamilyView], uncovered: list[UncoveredTarget]) -> str:
+    """The proposal as Markdown. Every posting-derived or typed string passes output.md_escape."""
     total = evidence["postings_sampled"]
+    skills = [output.md_escape(name) for name in evidence["skills_used"]]
     lines = [
         "# Job title families found in real postings", "",
         evidence["coverage_note"], "",
         "Every count below was computed by code from the sample. A posting counts when it asks "
-        f"for at least {min(2, len(evidence['skills_used']))} of your skills "
-        f"({', '.join(evidence['skills_used'])}).", "",
+        f"for at least {min(2, len(skills))} of your skills "
+        f"({', '.join(skills)}).", "",
     ]
     for view in views:
         lines += [
-            f"### {view.label}", "",
+            f"### {output.md_escape(view.label)}", "",
             _COUNT_TEXT.format(count=view.count, total=total) + " ask for your skills.",
             f"Postings with these titles: {view.postings}.",
-            f"Examples: {'; '.join(view.examples)}",
+            f"Examples: {'; '.join(output.md_escape(e) for e in view.examples)}",
             f"You listed this: {'yes' if view.listed else 'no'}",
-            f"Terms: {', '.join(view.terms)}", "",
+            f"Terms: {', '.join(output.md_escape(t) for t in view.terms)}", "",
         ]
     if uncovered:
         lines += ["## Titles you listed", ""]
-        lines += [f"- {u.title}: " + _COUNT_TEXT.format(count=u.count, total=total)
+        lines += [f"- {output.md_escape(u.title)}: " + _COUNT_TEXT.format(count=u.count, total=total)
                   + " ask for your skills." for u in uncovered]
         lines.append("")
     return "\n".join(lines)

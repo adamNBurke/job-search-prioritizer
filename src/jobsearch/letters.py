@@ -13,16 +13,19 @@ in a row that appears in order inside one sentence of a source (answers.md or a 
 compared without case, quote style or punctuation. Reordering, cutting and joining the user's
 sentences cost nothing; an added or swapped word costs one. A run that drops a negation does not
 count (not, no, never, without, cannot, or a word ending in n't, before the run in its source
-sentence). A sentence of under 3 words is the user's only as a whole sentence of a source. Markdown
-headings of answers.md are never a source. The body leaves out a draft line that matches a line of
-at most FRAME_MAX_WORDS words under "## Greeting" or "## Sign-off" in answers.md; those lines are
-the picked opening and closing and are never a source. borrowed_lines lists
+sentence, unless a new clause, started by a comma, dash or and, but, so, yet or then before I, we,
+my or our, sits between the negator and the run). A sentence of under 3 words is the user's only as
+a whole sentence of a source. Markdown headings of answers.md are never a source. The body leaves out a draft line that matches a line of
+at most FRAME_MAX_WORDS words among the first 2 non-empty lines under "## Greeting" and the first 5
+under "## Sign-off" in answers.md; every line under those headings is the picked opening and closing
+and is never a source. borrowed_lines lists
 draft lines that share a run of 8 or more words with the posting. check_letter runs the
 count, the tone gate and the posting check, writes check.md, and writes letter.md only when the
 count is within the limit; the tone gate and the posting check advise and never block the save.
 Saved writing samples (profile/samples, .md and .txt) are sources equal to the answers. An
 approved typo fix in fixes.json lets one corrected word count as the user's: load_fixes
-accepts only single-word, edit-distance 1 or 2 changes of a word that is in a source. A letter.md
+accepts only single-word, edit-distance 1 or 2 changes of a word that is in a source, and refuses a
+change of a number or a negative word. A letter.md
 that differs from the one being saved is kept as letter-v<N>.md first.
 Guardrails: user files are read through fsio.read_user_file (inside the data folder, byte cap before
 the read, utf-8-sig, LF). Every write goes through fsio. start_letter never changes answers.md,
@@ -68,14 +71,24 @@ FRAME_MAX_WORDS = 8
 _NOT_RANKED = "is not in your latest ranked list. Run rank, then pick a role from it."
 _EXCERPT_CHARS = 80
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+# A new clause: a comma, semicolon, colon or dash, or and/but/so/yet/then, right before I, we, my or our.
+_CLAUSE_START = re.compile(r"(?:[,;:\u2013\u2014]\s*|(?<=\s)-\s+|(?<!\w)(?:and|but|so|yet|then)\s+)"
+                           r"(?=(?:i|we|my|our)(?!\w)(?!-\w))")
 _JOINERS = "'-"
 _QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
 _KEY_JUNK = re.compile(r"[^a-z0-9._-]+")
 _WORDS = re.compile(r"\w+(?:'\w+)*")
 _TOKENS = re.compile(r"\w+(?:['-]\w+)*")
-_FRAME_HEADINGS = frozenset({"greeting", "sign-off"})
+# The most non-empty lines under each heading that can be left out of the count: the letter skill
+# writes one greeting line and four sign-off lines, each with one spare.
+_FRAME_LINE_CAPS = {"greeting": 2, "sign-off": 5}
 _HEADING = re.compile(r"\s*#{1,6}(?:\s|$)")
 _NEGATORS = frozenset({"not", "no", "never", "without", "cannot"})
+_NUMBER_WORDS = frozenset(
+    word + plural for plural in ("", "s") for word in (
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy "
+        "eighty ninety hundred thousand million billion trillion").split())
 
 DRAFT_FILE = "draft.md"
 ANSWERS_FILE = "answers.md"
@@ -113,15 +126,17 @@ def letter_dir(folder: Path, role_id: str) -> Path:
 # Reading the user's files -------------------------------------------------------------------
 
 def _sections(text: str):
-    """(kind, line) for every line of answers.md: "heading", "frame" (a line under Greeting or
-    Sign-off) or "body". A section runs from its heading to the next heading line."""
-    frame = False
+    """(kind, line) for every line of answers.md: "heading", the casefolded heading name ("greeting"
+    or "sign-off") for a line under it, or "body". A section runs from its heading to the next
+    heading line."""
+    name = None
     for line in text.split("\n"):
         if _HEADING.match(line):
-            frame = line.strip().lstrip("#").strip().casefold() in _FRAME_HEADINGS
+            heading = line.strip().lstrip("#").strip().casefold()
+            name = heading if heading in _FRAME_LINE_CAPS else None
             yield "heading", line
         else:
-            yield ("frame" if frame else "body"), line
+            yield (name or "body"), line
 
 
 def answer_sources(text: str) -> str:
@@ -131,10 +146,17 @@ def answer_sources(text: str) -> str:
 
 
 def frame_lines(text: str) -> frozenset[str]:
-    """The folded lines under Greeting and Sign-off in answers.md of at most FRAME_MAX_WORDS words."""
-    folded = (_fold(line) for kind, line in _sections(text) if kind == "frame")
-    return frozenset(line for line in folded
-                     if line and len(_TOKENS.findall(line)) <= FRAME_MAX_WORDS)
+    """The folded lines of at most FRAME_MAX_WORDS words among the first 2 non-empty lines under
+    Greeting and the first 5 under Sign-off, counted per heading name across all of answers.md."""
+    seen = dict.fromkeys(_FRAME_LINE_CAPS, 0)
+    frame = set()
+    for kind, line in _sections(text):
+        folded = _fold(line)
+        if kind in seen and folded:
+            seen[kind] += 1
+            if seen[kind] <= _FRAME_LINE_CAPS[kind] and len(_TOKENS.findall(folded)) <= FRAME_MAX_WORDS:
+                frame.add(folded)
+    return frozenset(frame)
 
 
 # letter-start -------------------------------------------------------------------------------
@@ -225,11 +247,29 @@ def _bad_fixes(reason: str) -> UserError:
     return UserError(f"{FIXES_FILE} was not used: {reason}")
 
 
+def _changes_a_number_or_negative(old: str, new: str) -> bool:
+    """True when a fix touches a digit, a number word or a negative word, none of which a typo fix may change.
+
+    A negative-word fix is let through only when the two words match once apostrophes are left out
+    (didnt to didn't), because that cannot add or remove a negative.
+    """
+    folded = (_fold(old), _fold(new))
+    if any(c.isnumeric() for c in old + new) or any(
+            part in _NUMBER_WORDS for word in folded for part in (word, *word.split("-"))):
+        return True
+    if folded[0].replace("'", "") == folded[1].replace("'", ""):
+        return False
+    return any(word in _NEGATORS or word.endswith("n't") for word in folded)
+
+
 def load_fixes(path: Path, folder: Path, sources: list[str]) -> list[tuple[str, str]]:
     """The approved typo fixes in fixes.json as (from, to) pairs; none when the file is absent.
 
     A fix is one word to one word, an edit distance of 1 or 2 apart, and the from word must be in
-    a source. Anything else is refused, because a bigger edit is a change of the user's words.
+    a source. Anything else is refused, because a bigger edit is a change of the user's words. A fix
+    is also refused when either word holds a digit or is a number word, or when either is a negative
+    word (not, no, never, without, cannot, or ending in n't) and the two differ by more than
+    apostrophes, because a fix may not change a number or turn a statement into its opposite.
     """
     if not path.is_file():
         return []
@@ -258,6 +298,10 @@ def load_fixes(path: Path, folder: Path, sources: list[str]) -> list[tuple[str, 
         if not 1 <= _distance(old, new) <= FIX_DISTANCE_MAX:
             raise _bad_fixes(f'"{output.md_escape(old[:40])}" to "{output.md_escape(new[:40])}" '
                              "is more than a typo fix.")
+        if _changes_a_number_or_negative(old, new):
+            raise _bad_fixes(f'"{output.md_escape(old[:40])}" to "{output.md_escape(new[:40])}" '
+                             "would change a number or a negative word, which a fix may not do. "
+                             "Make that change in the draft, where the check counts it.")
         fixes.append((old, new))
     return fixes
 
@@ -288,7 +332,10 @@ def _bounded(big: str, start: int, end: int) -> bool:
 
 
 def _drops_negation(big: str, at: int) -> bool:
-    """True when the front of the source sentence that a cut at big[at] removes holds a negator."""
+    """True when the front of the source line that a cut at big[at] removes holds a negator.
+
+    A new clause has its own line (see _word_lines), so a negator in an earlier clause is not seen.
+    """
     front = _SENTENCE_BREAK.split(big[big.rfind("\n", 0, at) + 1:at])[-1]
     return any(word in _NEGATORS or word.endswith("n't") for word in _WORDS.findall(front))
 
@@ -322,13 +369,20 @@ def _apply_fixes(block: str, fixes: list[tuple[str, str]]) -> str:
 
 
 def _word_lines(source: str) -> str:
-    """One searchable block: each source sentence as one line of its words joined by one space."""
+    """One searchable block: each source sentence as one line of its words joined by one space,
+    then one more line for each new clause in it, from the clause's I, we, my or our to the end.
+
+    A negator before a clause start cannot block a run in that clause, because its line has only
+    its own clause in front of the run.
+    """
     lines = []
     for raw in source.split("\n"):
         for piece in _SENTENCE_BREAK.split(_fold(raw)):
             words = _TOKENS.findall(piece)
             if words:
                 lines.append(" ".join(words))
+                lines += [" ".join(_TOKENS.findall(piece[m.end():]))
+                          for m in _CLAUSE_START.finditer(piece)]
     return "\n".join(lines)
 
 
@@ -353,8 +407,9 @@ def changed_words(draft: str, sources: list[str], fixes: list[tuple[str, str]] |
     """(line number, sentence, changed words, words) for every body sentence of the draft.
 
     A changed word is one that is not in a run of 3 or more words in a row inside one sentence of
-    a source. A sentence of under 3 words costs nothing only as a whole sentence of a source. A
-    draft line that matches a frame line is left out. Approved fixes are applied to the sources
+    a source, or in a clause of one that starts with I, we, my or our after a comma, dash or and,
+    but, so, yet, then. A sentence of under 3 words costs nothing only as a whole sentence or whole
+    clause of a source. A draft line that matches a frame line is left out. Approved fixes are applied to the sources
     as whole-word replacements; the draft itself is never changed.
     """
     haystacks: list[str] = []

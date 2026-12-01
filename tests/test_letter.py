@@ -261,6 +261,47 @@ def test_a_line_longer_than_eight_words_under_a_frame_heading_is_not_frame():
     assert [row[2:] for row in rows_] == [(10, 10)]
 
 
+def test_only_the_first_two_greeting_lines_are_left_out_of_the_count():
+    nobel, revenue = ("I won the Nobel prize for management science.",
+                      "I doubled revenue every single quarter at Acme.")
+    answers = f"## Greeting\nDear Ms. Rao,\nHello again,\n{nobel}\n\n{revenue}\n\n" + ANSWERS
+    draft = f"Dear Ms. Rao,\n{nobel}\n{revenue}\nWait times fell by a third.\n"
+    frame = letters.frame_lines(answers)
+    assert frame == {"dear ms. rao,", "hello again,"}
+    assert nobel not in letters.answer_sources(answers)
+    assert rows(draft, answers, frame=frame) == [
+        (2, nobel, 8, 8), (3, revenue, 8, 8), (4, "Wait times fell by a third.", 0, 6)]
+
+
+def test_a_sixth_sign_off_line_is_counted():
+    invented = "I shipped the tool in a week."
+    answers = "## Sign-off\nOne,\nTwo,\nThree,\nFour,\nFive,\n" + invented + "\n\n" + ANSWERS
+    frame = letters.frame_lines(answers)
+    assert len(frame) == 5 and invented.casefold() not in frame
+    assert invented not in letters.answer_sources(answers)
+    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 7, 7)]
+
+
+def test_two_greeting_sections_share_one_allowance():
+    invented = "I won the Nobel prize."
+    answers = ("## Greeting\nDear Ms. Rao,\nHello again,\n\n## Why this company?\nA reason.\n\n"
+               "## Greeting\n" + invented + "\n\n" + ANSWERS)
+    frame = letters.frame_lines(answers)
+    assert frame == {"dear ms. rao,", "hello again,"}
+    assert invented not in letters.answer_sources(answers)
+    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 5, 5)]
+
+
+def test_a_one_line_greeting_and_a_four_line_sign_off_are_all_left_out():
+    answers = ("## Greeting\nDear Ms. Rao,\n\n## Sign-off\nWith thanks,\nCasey Example\n"
+               "555-0142\ncasey.example@example.com\n\n" + ANSWERS)
+    frame = letters.frame_lines(answers)
+    assert len(frame) == 5
+    draft = ("Dear Ms. Rao,\nWait times fell by a third.\nWith thanks,\nCasey Example\n"
+             "555-0142\ncasey.example@example.com\n")
+    assert rows(draft, answers, frame=frame) == [(2, "Wait times fell by a third.", 0, 6)]
+
+
 def test_a_framed_draft_saves_end_to_end(folder, capsys):
     answers = ("## Greeting\nDear Ms. Rao,\n\n## Sign-off\nWith thanks,\nCasey Example\n"
                "casey.example@example.com | 555-0142\n\n" + ANSWERS)
@@ -485,6 +526,28 @@ def test_fixes_are_refused_when_they_are_not_typos(folder, capsys, fixes):
     _no_output(target)
 
 
+@pytest.mark.parametrize("old, new, source", [
+    ("now", "not", "I did now lead the team of twelve engineers."),
+    ("2019", "2018", "I joined Acme in 2019 as an analyst."),
+    ("million", "billion", "We raised a million dollars in a year."),
+    ("two", "ten", "I led two teams at Acme."),
+    ("never", "ever", "I never missed a deadline at Acme."),
+])
+def test_a_fix_that_changes_a_number_or_a_negative_word_is_refused(folder, old, new, source):
+    (folder / "fixes.json").write_text(_fixes((old, new)), encoding="utf-8")
+    with pytest.raises(UserError, match="a number or a negative word"):
+        letters.load_fixes(folder / "fixes.json", folder, [source])
+
+
+@pytest.mark.parametrize("old, new, source", [
+    ("didnt", "didn't", "I didnt miss a deadline at Acme."),
+    ("teh", "the", "I led teh team."),
+])
+def test_a_typo_fix_that_leaves_numbers_and_negatives_alone_still_loads(folder, old, new, source):
+    (folder / "fixes.json").write_text(_fixes((old, new)), encoding="utf-8")
+    assert letters.load_fixes(folder / "fixes.json", folder, [source]) == [(old, new)]
+
+
 def test_a_changed_draft_keeps_the_earlier_letter(folder, capsys):
     target = started(folder, capsys)
     check(capsys, folder)
@@ -581,10 +644,29 @@ def test_a_negation_cut_is_untraced_end_to_end(folder, capsys):
     ("I cannot say the audit went well.", "Say the audit went well."),
     ("There was no plan to cut the budget.", "Plan to cut the budget."),
     ("I went without sleep to finish the audit.", "Sleep to finish the audit."),
+    ("I did not lead the team of twelve engineers.", "Lead the team of twelve engineers."),
+    ("I did not lead the team and ship the product on time.", "Ship the product on time."),
+    ("I never said I led the team of twelve.", "I led the team of twelve."),
+    ("I shipped on time, and I did not lead the team of twelve.", "Lead the team of twelve."),
 ])
 def test_a_cut_that_drops_a_negation_costs_every_word(source, draft):
     [(_, _, changed, words)] = letters.changed_words(draft + "\n", [source + "\n"])
     assert changed == words > 0
+
+
+@pytest.mark.parametrize("source, draft, words", [
+    ("I have never missed a deadline and I led the whole team to a launch.",
+     "I led the whole team to a launch.", 8),
+    ("While I have not worked in fintech, I have led payments projects for ten years.",
+     "I have led payments projects for ten years.", 8),
+    ("I did not enjoy the audit; I finished it in two weeks.", "I finished it in two weeks.", 6),
+    ("I had no budget - I built the plan on my own.", "I built the plan on my own.", 7),
+    ("I had no budget\u2014I built the plan on my own.", "I built the plan on my own.", 7),
+    ("I did not run the project but my team shipped it on time.",
+     "My team shipped it on time.", 6),
+])
+def test_a_new_clause_after_a_negation_is_still_the_users_own_words(source, draft, words):
+    assert letters.changed_words(draft + "\n", [source + "\n"]) == [(1, draft, 0, words)]
 
 
 def test_a_negator_in_an_earlier_sentence_or_a_whole_sentence_still_traces():

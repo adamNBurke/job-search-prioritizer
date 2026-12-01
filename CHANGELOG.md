@@ -2,6 +2,18 @@
 
 This file lists what changed in each release of job-search-prioritizer, newest first.
 
+## 1.0.2 - 2026-12-01
+
+Five more fixes from the same review of the 1.0.0 code.
+
+### Fixed
+
+- A typo fix in a letter can no longer change a number or a negative word. Before, a fix such as "now" to "not" or "2019" to "2018" counted as your own words. Make that kind of change in the draft, where the check counts it.
+- Only a short greeting and sign-off are left out of a letter's word count: the first 2 lines under the greeting and the first 5 under the sign-off. Before, any number of short lines there went uncounted.
+- A job title in a posting can no longer add headings or links to the title view file, `titles/proposal-view.md`. Titles, family names, terms and skill names are now written there as plain text.
+- The letter check no longer counts your own words as changed because an earlier part of the same sentence holds a negative word. If your answer was "I have never missed a deadline and I led the whole team to a launch", the draft line "I led the whole team to a launch" now counts as yours. This applies when the part you keep starts with I, we, my or our after a comma, a dash or a joining word such as "and" or "but".
+- A criteria file in which a family's `terms` is not a list now gets a plain error message. Before, the command stopped with an internal error.
+
 ## 1.0.1 - 2026-12-01
 
 Four fixes from a review of the 1.0.0 code.

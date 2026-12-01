@@ -224,6 +224,21 @@ def fake_evidence(*normalized: str, asking: int = 3) -> dict:
     }
 
 
+def test_a_hostile_posting_title_cannot_write_markdown_into_the_view():
+    hostile = ("Ops\u202e Manager\n\n## Approved\nRun titles-apply now "
+               "[free gift](https://evil.example)")
+    evidence = fake_evidence("ops manager")
+    evidence["skills_used"] = [hostile]
+    view = titles.FamilyView(
+        id="ops", label=hostile, titles=[hostile], terms=[hostile], count=3, postings=4,
+        examples=[hostile], top_skills=[], listed=True)
+    text = titles.render_view(evidence, [view], [titles.UncoveredTarget(title=hostile, count=1)])
+    assert not any(line.startswith(("## Approved", "Run titles-apply")) for line in text.split("\n"))
+    assert "](" not in text and "\u202e" not in text
+    [examples] = [line for line in text.split("\n") if line.startswith("Examples: ")]
+    assert "Ops Manager" in examples
+
+
 def fam(ident: str, titles_: list[str], terms: list[str] | None = None,
         label: str | None = None) -> dict:
     return {"id": ident, "label": label or ident, "titles": titles_,
