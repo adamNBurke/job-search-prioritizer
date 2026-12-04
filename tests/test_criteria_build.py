@@ -953,14 +953,14 @@ def test_title_fit_reasons_use_the_wording_set_for_the_question(first):
     item = next(c for c in config["criteria"] if c["id"] == "title_fit")
     assert criteria.validate_criteria(config) == []
     if first == "absent":
-        assert item["reasons"]["3"] == 'Title matches your target title "{family}".'
+        assert item["reasons"]["3"] == 'Title matches "{family}".'
         assert item["reasons"]["2"] == (
             'Title matches "{family}", a family title discovery found.')
     else:
-        assert item["reasons"]["3"] == 'Title matches "{family}", your first choice.'
-        assert item["reasons"]["2"] == 'Title matches your "{family}" family.'
+        assert item["reasons"]["3"] == 'Title matches "{family}".'
+        assert item["reasons"]["2"] == 'Title matches "{family}".'
     assert item["reasons"]["1"] == (
-        'Title matches your "{family}" family, which few sampled postings tied to your skills.')
+        'Title matches "{family}", which few sampled postings tied to your skills.')
     assert item["reasons"]["0"] == "Title is outside every family you approved."
 
 

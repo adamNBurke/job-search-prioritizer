@@ -99,7 +99,10 @@ def read_text(path: Path) -> str:
 
 
 def read_json(path: Path) -> object:
-    return json.loads(read_text(path))
+    try:
+        return json.loads(read_text(path))
+    except RecursionError:  # JSON nested too deep is damaged data, like any other bad JSON
+        raise ValueError("JSON nested too deep") from None
 
 
 def read_user_file(path: Path, folder: Path, max_bytes: int, what: str) -> str:

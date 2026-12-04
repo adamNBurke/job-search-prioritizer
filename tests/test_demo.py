@@ -25,6 +25,7 @@ import pytest
 
 import build_demo
 from jobsearch import letters
+from test_board import parse
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo" / "casey-ops"
@@ -86,6 +87,68 @@ def test_the_ranked_file_lists_a_and_b_roles_with_a_link_to_apply():
     assert "sampled postings" in view
 
 
+def _board():
+    return parse((DEMO / "3-ranked" / "board.html").read_text(encoding="utf-8"))
+
+
+def _row_paragraphs(page, entry, cls):  # the entry's row, not its detail
+    return [p for p in page.find("p", cls) if p["parent"]["tag"] == "div"
+            and p["parent"]["parent"] is entry]
+
+
+def test_the_demo_board_lists_the_new_tier_a_role_posted_in_two_places():
+    page = _board()
+    entries = page.find("li", "entry")
+    assert len(entries) == 1  # every other role has a status, so it sits in the tracker
+    entry = entries[0]
+    assert page.text_of(_row_paragraphs(page, entry, "tier")[0])[:6] == "Tier A"
+    assert _row_paragraphs(page, entry, "new")
+    assert page.text_of(_row_paragraphs(page, entry, "company")[0]) == "Northwind Example"
+    assert page.text_of(page.find("h3", "title")[0]) == "Operations Manager"
+    assert [page.text_of(s) for s in page.find("span", "places-n")] == ["Posted in 2 locations"]
+    assert page.text_of(page.find("p", "empty")[0]) == (
+        "Every tier B role in this scan has a status and is in the tracker.")
+    assert page.text_of(page.find("p", "scan")[0]) == (
+        "Scan of 2026-11-17. 1 new since the scan of 2026-11-16.")
+
+
+def _inside(element, ancestor):
+    while element is not None:
+        if element is ancestor:
+            return True
+        element = element.get("parent")
+    return False
+
+
+def test_the_demo_board_tracker_has_a_role_in_each_lane_and_a_folded_rejected_role():
+    page = _board()
+    lanes = page.find("section", "lane")
+    assert len(lanes) == 4
+
+    def under(lane, tag, cls):
+        return [e for e in page.find(tag, cls) if _inside(e, lane)]
+
+    assert [page.text_of(under(lane, "span", "st")[0]) for lane in lanes] == [
+        "Saved", "Applied", "Interviewing", "Rejected"]
+    # one card each, in the order the tracker names its lanes
+    assert [[page.text_of(c) for c in under(lane, "span", "card-co")] for lane in lanes] == [
+        ["Harbor Example"], ["Alder Example"], ["Meridian Example"], ["Northwind Example"]]
+    folds = [under(lane, "details", "fold") for lane in lanes]
+    assert [len(f) for f in folds] == [1, 1, 1, 1]
+    # the first three lanes start open and the Rejected one starts folded
+    assert ["open" in f[0]["attrs"] for f in folds] == [True, True, True, False]
+    assert all([e["tag"] for e in page.elements if e.get("parent") is f[0]] == ["summary"] for f in folds)
+    assert [page.text_of(t) for t in under(lanes[3], "span", "card-title")] == ["Program Manager"]
+    assert not any(_inside(c, f[0]) for f in folds for c in page.find("li", "card"))  # the cards follow the folds
+
+
+def test_the_demo_funnel_leads_with_the_new_role_only():
+    text = (DEMO / "3-ranked" / "funnel.md").read_text(encoding="utf-8")
+    lead = text.split("## New tier A and B roles")[1].split("\n## ")[0]
+    assert "1 new since the scan of 2026-11-16." in lead
+    assert "Northwind Example" in lead and "Harbor Example" not in lead
+
+
 def test_an_empty_section_stops_the_build(tmp_path, monkeypatch):
     # A pay floor no role meets and a region none of them is in: nothing passes, so there is
     # nothing to rank.
@@ -144,10 +207,12 @@ def test_the_letter_is_at_least_80_percent_caseys_words():
     sources = [letters.answer_sources(raw)]
     fixes = letters.load_fixes(DEMO / "inputs" / "letter-fixes.json", DEMO, sources)
     rows = letters.changed_words(draft, sources, fixes, letters.frame_lines(raw))
-    changed, total = sum(r[2] for r in rows), sum(r[3] for r in rows)
-    assert total > 0 and changed * 100 <= letters.EDIT_SHARE_MAX * total
+    changed, total, joins = sum(r[2] for r in rows), sum(r[3] for r in rows), sum(r[4] for r in rows)
+    assert total > 0 and (changed + joins) * 100 <= letters.EDIT_SHARE_MAX * total
     check = (DEMO / "4-letter" / "check.md").read_text(encoding="utf-8")
-    assert f"{changed} of {total} words in the letter body ({-(-changed * 100 // total)}%)" in check
+    share = -(-(changed + joins) * 100 // total)
+    assert (f"{changed} of {total} words in the letter body are not from your answers or samples, "
+            f"and joins add {joins}. That is {changed + joins} of {total} ({share}%)") in check
     assert "letter.md was saved." in check
 
 

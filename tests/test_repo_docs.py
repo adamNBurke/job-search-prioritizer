@@ -127,6 +127,13 @@ def test_agent_doc_names_every_skill() -> None:
         assert f"/job-search-prioritizer:{planned}" in text
 
 
+def test_the_reopen_sentence_is_the_same_in_the_board_the_skill_and_both_docs() -> None:
+    sentence = "To open it again without a scan, ask Claude to open your board."
+    for rel in ("demo/casey-ops/3-ranked/board.html", "skills/scan/SKILL.md", "README.md",
+                "docs/data-files.md"):
+        assert sentence in (ROOT / rel).read_text(encoding="utf-8"), rel
+
+
 def test_agent_doc_points_at_the_file_docs() -> None:
     text = _read(ROOT / "docs" / "for-agents.md")
     assert "docs/contracts.md" in text and "docs/data-files.md" in text

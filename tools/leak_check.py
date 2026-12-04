@@ -21,6 +21,9 @@ Logic
        instead of silently passing.
     4. Walk the root (skipping .git), scan every file name and every text file line by line,
        and print one `FAIL <path>:<line> <rule-id>` per finding, sorted by path then line.
+       A file on the binary allowlist is skipped only when the sha256 of the bytes scanned
+       equals the hash pinned for it in leak_policy.json; any other content is a binary-hash
+       finding that prints the pinned hash and the hash found.
     5. Exit 0 clean, 1 findings, 2 configuration or self-test error.
 
 Matching
@@ -50,6 +53,8 @@ Guardrails
     on pass or on fail. A file or folder name that matches a term is shown as
     [name-redacted]. Every pattern below is written with a character class inside the literal
     so that it cannot match this file's own source: tools/ ships in the export and is scanned.
+    No command writes a pinned hash. A new or retaken picture's hash is pasted into
+    leak_policy.json by hand, so a swapped file cannot approve itself.
     --require-denylist turns a missing, empty, short, in-tree or tracked denylist into exit 2.
     Without the flag a missing denylist prints a SKIPPED line and a qualified PASS, never a
     bare PASS.
@@ -59,12 +64,15 @@ QA checklist
     - A new denylist kind gets a variant test and a sentinel render.
     - The self-scan test must stay green: run `uv run --script tools/leak_check.py --root tools`.
     - Nothing in the output may contain text taken from a scanned file or the denylist.
+    - Retook a picture? Run the gate, copy the found hash from its FAIL line into
+      leak_policy.json, and commit both together.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -700,7 +708,11 @@ def _scan_file(
         data = (root / rel).read_bytes()
     except OSError:
         return [Finding(rel, 0, "unreadable-file", shown)]
-    if patterns and rel in policy["binary_allowlist"]:
+    pinned = policy["binary_allowlist"].get(rel) if patterns else None
+    if pinned is not None:
+        found = hashlib.sha256(data).hexdigest()
+        if found != pinned:
+            findings.append(Finding(rel, 0, f"binary-hash (pinned {pinned}, found {found})", shown))
         return findings
     try:
         if b"\x00" in data:
@@ -879,6 +891,13 @@ def load_policy(path: Path | str | None = None) -> dict:
     missing = [key for key in POLICY_KEYS if key not in policy]
     if missing:
         raise GateError("the leak policy is missing keys: " + ", ".join(missing))
+    allowlist = policy["binary_allowlist"]
+    rule = "the leak policy's binary_allowlist must map each path to a sha256 hash"
+    if not isinstance(allowlist, dict):
+        raise GateError(rule)
+    for entry, pin in allowlist.items():
+        if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin):
+            raise GateError(f'{rule}; check "{entry}"')
     return policy
 
 

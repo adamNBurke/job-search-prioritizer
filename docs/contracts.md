@@ -120,6 +120,8 @@ Short name, then the path relative to the data folder (POSIX separators). `init`
 | `settings` | `config/settings.json` |
 | `notices` | `config/notices.json` |
 | `intake_summary` | `profile/summary.md` |
+| `board` | `board.html` |
+| `tracker` | `feedback/tracker.jsonl` |
 
 The marker `jobsearch.workspace.json` is a JSON object with `created_at` (UTC ISO 8601), `created_with_plugin_version`, `schema_version` and `workspace_schema` (both 1). The `.gitignore` holds the single line `*`, so an enclosing git repository never tracks the folder.
 

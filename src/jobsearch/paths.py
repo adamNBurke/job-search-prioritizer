@@ -51,6 +51,8 @@ LAYOUT: dict[str, str] = {
     "settings": "config/settings.json",
     "notices": "config/notices.json",
     "intake_summary": "profile/summary.md",
+    "board": "board.html",
+    "tracker": "feedback/tracker.jsonl",
 }
 
 _PLACEHOLDER_CHARS = "{}<>\""

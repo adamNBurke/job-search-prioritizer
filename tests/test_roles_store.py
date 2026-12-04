@@ -84,3 +84,11 @@ def test_a_truly_damaged_line_still_reports_its_number(tmp_path: Path) -> None:
     path.write_text(json.dumps({"role_id": "x"}) + "\n{not json\n", encoding="utf-8")
     with pytest.raises(UserError, match=r"damaged line \(2\)"):
         roles_store._read_lines(path, "role history")
+
+
+def test_a_stored_line_nested_too_deep_to_read_is_a_damaged_line_that_names_its_number(tmp_path: Path) -> None:
+    path = roles_store.roles_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"role_id": "x"}) + "\n" + "[" * 200_000 + "\n", encoding="utf-8")
+    with pytest.raises(UserError, match=r"damaged line \(2\)"):
+        roles_store.load_roles(tmp_path)

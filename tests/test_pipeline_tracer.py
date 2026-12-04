@@ -55,9 +55,9 @@ def test_scan_then_rank_writes_files_with_reason_before_apply(env):
 
     ranked = run_cli(env, "rank")
     # The funnel file is written beside the three ranked files and listed with them;
-    # So is the rejected list, and the invite stamp.
+    # So are the rejected list, board.html at the data folder's root, and the invite stamp.
     assert sorted(ranked["wrote"]) == [
-        "config/notices.json", "ranked/funnel-2026-11-17.md", "ranked/ranked-2026-11-17.csv",
+        "board.html", "config/notices.json", "ranked/funnel-2026-11-17.md", "ranked/ranked-2026-11-17.csv",
         "ranked/ranked-2026-11-17.json", "ranked/ranked-2026-11-17.md",
         "ranked/rejected-2026-11-17.json"]
     text = (env.folder / "ranked" / "ranked-2026-11-17.md").read_text(encoding="utf-8")

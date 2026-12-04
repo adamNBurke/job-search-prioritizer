@@ -33,7 +33,7 @@ HEADINGS = (
     "scan-scope.json", "Starter directory (src/jobsearch/data/boards.json)",
     "scans/<date>/postings.jsonl and scan-meta.json", "roles.jsonl", "pasted.jsonl",
     "targets.json", "boards.local.json", "Title discovery files", "calibration.json",
-    "Ranked outputs", "marks.jsonl", "Letter files (applications/<role key>/)",
+    "Ranked outputs", "board.html", "marks.jsonl", "tracker.jsonl", "Letter files (applications/<role key>/)",
     "Writing samples (profile/samples/)", "settings.json", "notices.json",
 )
 CRITERION_IDS = ["title_fit", "skills", "level", "pay", "location", "freshness", "industry",
@@ -153,7 +153,7 @@ def test_every_documented_file_path_is_in_the_layout():
     text = _text()
     for name in ("answers", "scan_scope", "targets", "boards_local", "calibration",
                  "roles_file", "pasted", "marks", "function_worklist", "function_verdicts",
-                 "writing_samples", "settings", "notices", "intake_summary"):
+                 "writing_samples", "settings", "notices", "intake_summary", "board"):
         assert f"`{paths.LAYOUT[name]}`" in text, name
     assert "titles/" in text
 

@@ -37,9 +37,11 @@ FORBIDDEN = (
 # Relative posix path -> the forbidden names that file may import.
 ALLOWED = {
     "src/jobsearch/fetch.py": {"requests", "socket"},
+    "src/jobsearch/commands/board.py": {"webbrowser"},
     "tools/leak_check.py": {"subprocess"},
     "tools/export_public.py": {"subprocess"},
     "tools/install_hooks.py": {"subprocess"},
+    "tools/clean_room.py": {"subprocess"},
 }
 
 SCAN_DIRS = ("src", "scripts", "tools")

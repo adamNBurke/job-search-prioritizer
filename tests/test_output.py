@@ -15,6 +15,7 @@ tests/test_pipeline_tracer.py; a changed file shape needs docs/data-files.md in 
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 import json
 import re
@@ -23,7 +24,7 @@ from pathlib import Path
 import pytest
 from helpers import TRACER, run_cli
 
-from jobsearch import fsio, output
+from jobsearch import fsio, output, roles_store, tracker
 from jobsearch.filters import FilterFailure
 from jobsearch.roles_store import RankInput
 from jobsearch.scoring import CriterionResult, ScoredRole
@@ -139,8 +140,8 @@ def test_top_three_rejection_reasons_with_counts_and_title_gate_drops(tmp_path):
                                   "- Location: 2"]
 
 
-SEVEN = [("Why it fits", "Title matches Operations Manager, your first choice."),
-         ("Where and how", "Remote, which fits."), ("Pay", "up to 218,400 USD"),
+SEVEN = [("Why it fits", 'Title matches "Operations Manager".'),
+         ("Where and how", "Remote."), ("Pay", "up to 218,400 USD"),
          ("Skills", "2 of 5 (budgeting, vendor management)"),
          ("Level", "manager, you aim for manager"), ("Posted", "4 days ago"),
          ("Company", "not one of your criteria")]
@@ -154,8 +155,8 @@ def test_each_role_leads_with_reason_then_tier_seen_date_and_apply(tmp_path):
     md = write(tmp_path, scored)["md"]
     block = md.split("### Engineer at Acme")[1].split("### ")[0]
     lines = [ln for ln in block.splitlines() if ln]
-    assert lines[0] == "Why it fits: Title matches Operations Manager, your first choice."
-    assert lines[1:7] == ["Where and how: Remote, which fits.", "Pay: up to 218,400 USD",
+    assert lines[0] == 'Why it fits: Title matches "Operations Manager".'
+    assert lines[1:7] == ["Where and how: Remote.", "Pay: up to 218,400 USD",
                           "Skills: 2 of 5 \\(budgeting, vendor management\\)",
                           "Level: manager, you aim for manager", "Posted: 4 days ago",
                           "Company: not one of your criteria"]
@@ -590,7 +591,7 @@ def test_writing_twice_gives_byte_identical_files(tmp_path):
 
 def test_every_ranked_file_goes_through_the_atomic_writer(tmp_path, monkeypatch):
     seen: list[str] = []
-    # Every text and JSON write ends in write_bytes_atomic, so one spy sees all five.
+    # Every text and JSON write ends in write_bytes_atomic, so one spy sees all six.
     real_bytes = fsio.write_bytes_atomic
 
     def spy_bytes(path, data):
@@ -599,9 +600,10 @@ def test_every_ranked_file_goes_through_the_atomic_writer(tmp_path, monkeypatch)
 
     monkeypatch.setattr(fsio, "write_bytes_atomic", spy_bytes)
     write(tmp_path, [role("a1", 90)])
-    # The funnel file is the fourth file the one writer produces; the rejected list is the fifth.
-    assert sorted(seen) == [f"funnel-{DATE}.md", f"ranked-{DATE}.csv", f"ranked-{DATE}.json",
-                            f"ranked-{DATE}.md", f"rejected-{DATE}.json"]
+    # The funnel file is the fourth file the one writer produces; the rejected list is the fifth
+    # and board.html is the sixth.
+    assert sorted(seen) == ["board.html", f"funnel-{DATE}.md", f"ranked-{DATE}.csv",
+                            f"ranked-{DATE}.json", f"ranked-{DATE}.md", f"rejected-{DATE}.json"]
 
 
 def test_rank_carries_the_win_invite_once_as_data_notice(env):  # noqa: F811
@@ -614,16 +616,18 @@ def test_rank_carries_the_win_invite_once_as_data_notice(env):  # noqa: F811
     assert second["data"]["notice"] == "" and "config/notices.json" not in second["wrote"]
 
 
-def test_rank_twice_through_the_cli_is_byte_identical_and_writes_five_files(env):  # noqa: F811
+def test_rank_twice_through_the_cli_is_byte_identical_and_writes_six_files(env):  # noqa: F811
     run_cli(env, "scan")
     first = run_cli(env, "rank")
-    # The funnel file joins the three ranked files in wrote, with the rejected list and
-    # the invite stamp.
+    # The funnel file joins the three ranked files in wrote, with the rejected list, board.html
+    # and the invite stamp.
     assert sorted(first["wrote"]) == [
-        "config/notices.json", f"ranked/funnel-{DATE}.md", *[f"ranked/ranked-{DATE}.{s}" for s in ("csv", "json", "md")],
+        "board.html", "config/notices.json", f"ranked/funnel-{DATE}.md",
+        *[f"ranked/ranked-{DATE}.{s}" for s in ("csv", "json", "md")],
         f"ranked/rejected-{DATE}.json"]
     paths = [env.folder / "ranked" / f"ranked-{DATE}.{s}" for s in ("md", "json", "csv")]
     paths.append(env.folder / "ranked" / f"rejected-{DATE}.json")
+    paths.append(env.folder / "board.html")  # the board is as deterministic as the ranked files
     before = [p.read_bytes() for p in paths]
     run_cli(env, "rank")
     assert [p.read_bytes() for p in paths] == before
@@ -669,7 +673,7 @@ def test_the_csv_starts_with_a_byte_order_mark_and_accented_names_round_trip(tmp
 
 # ---------------------------------------------------------------------------- tier caps
 
-HELD = "the title reads as lead level and you are aiming for manager"
+HELD = "the title reads as lead level, not the one you are aiming for"
 
 
 def held_role(role_id: str = "h1", score: int = 91, **kwargs) -> ScoredRole:
@@ -969,3 +973,158 @@ def test_the_funnel_file_does_not_change_any_ranked_file(tmp_path):
     (tmp_path / "ranked" / f"funnel-{DATE}.md").unlink()
     second = write(tmp_path, scored)
     assert first["md"] == second["md"] and first["json"] == second["json"]
+
+
+# -------------------------------------------------------- one entry for one role in several places
+
+def seen(r: ScoredRole, first_seen: str) -> ScoredRole:
+    return dataclasses.replace(r, first_seen=first_seen)
+
+
+def three_places() -> list[ScoredRole]:
+    return [
+        seen(role("p1", 90, locations=["Austin"]), "2026-11-12"),
+        seen(role("p2", 80, locations=["Denver", "Remote"]), "2026-11-10"),
+        seen(role("p3", 75, locations=[]), "2026-11-14"),
+    ]
+
+
+def test_three_places_become_one_entry_led_by_the_pick_key_with_the_earliest_first_seen():
+    (entry,) = output.merge_places(three_places(), criteria())
+    assert entry.role_id == "p1"
+    assert [m.role_id for m in entry.places] == ["p1", "p2", "p3"]
+    assert entry.first_seen == "2026-11-10"
+    lead = three_places()[0]
+    assert (entry.score, entry.coverage, entry.reason_lines, entry.cap_reasons) == (
+        lead.score, lead.coverage, lead.reason_lines, lead.cap_reasons)
+    assert output.role_tier(entry, criteria()) == output.role_tier(lead, criteria())
+
+
+def test_a_tier_a_member_leads_a_member_a_cap_held_at_tier_b():
+    held = role("h1", 90, locations=["Austin"], tier_cap="B", cap_reasons=["it was old"])
+    open_a = role("h2", 80, locations=["Denver"])
+    (entry,) = output.merge_places([held, open_a], criteria())
+    assert entry.role_id == "h2"
+    assert [m.role_id for m in entry.places] == ["h2", "h1"]
+
+
+def test_a_rejected_member_is_not_merged_and_the_list_keeps_it():
+    cfg = criteria()
+    rejected = rejected_role("x1")
+    rejected = dataclasses.replace(rejected, company="Acme", title="Engineer")
+    merged = output.merge_places([role("a1", 90), role("a2", 80), rejected], cfg)
+    assert sorted(r.role_id for r in merged) == ["a1", "x1"]
+    entry = next(r for r in merged if r.role_id == "a1")
+    assert [m.role_id for m in entry.places] == ["a1", "a2"]
+
+
+def test_a_single_role_has_no_places_and_other_titles_do_not_merge():
+    merged = output.merge_places(
+        [role("a1", 90), role("a2", 80, title="Analyst"), role("a3", 80, company="Beta")],
+        criteria())
+    assert [r.places for r in merged] == [[], [], []]
+
+
+def test_the_company_and_title_compare_as_the_scan_key_does():
+    merged = output.merge_places(
+        [role("a1", 90, company="Acme", title="Data  Analyst", locations=["Austin"]),
+         role("a2", 80, company="ACME", title="data analyst", locations=["Boston"])], criteria())
+    assert len(merged) == 1 and len(merged[0].places) == 2
+
+
+def test_merging_is_deterministic_in_any_input_order():
+    cfg = criteria()
+    forward = output.merge_places(three_places(), cfg)
+    backward = output.merge_places(list(reversed(three_places())), cfg)
+    assert forward == backward
+
+
+def test_the_markdown_says_where_the_role_was_posted_and_the_json_lists_every_place(tmp_path):
+    cfg = criteria()
+    entry = output.merge_places(three_places(), cfg)
+    out = write(tmp_path, entry, cfg)
+    assert "Posted in 4 locations: Austin; Denver; Remote; Location not stated." in out["md"]
+    (item,) = out["json"]["roles"]
+    assert [p["role_id"] for p in item["places"]] == ["p1", "p2", "p3"]
+    assert item["places"][1] == {
+        "role_id": "p2", "locations": ["Denver", "Remote"],
+        "url_apply": "https://example.com/jobs/p2"}
+    assert item["first_seen"] == "2026-11-10"
+
+
+@pytest.mark.parametrize("members, expected", [
+    ([["Remote - US"], ["USA", "Remote - US"]], None),
+    ([["USA"], ["Remote - US"], ["Chicago, IL"]], "Posted in 2 locations: Remote - US; Chicago, IL."),
+    ([["Chicago, IL"], ["Chicago, Illinois, United States"], ["Austin, TX"]],
+     "Posted in 2 locations: Chicago, IL; Austin, TX."),
+])
+def test_places_are_read_through_the_location_reader_and_each_is_listed_once(tmp_path, members, expected):
+    cfg = criteria()
+    postings = [role(f"m{i}", 90 - i, locations=where) for i, where in enumerate(members)]
+    out = write(tmp_path, output.merge_places(postings, cfg), cfg)
+    lines = [x for x in out["md"].splitlines() if x.startswith("Posted in")]
+    assert lines == ([expected] if expected else [])
+    (item,) = out["json"]["roles"]
+    assert [p["role_id"] for p in item["places"]] == [f"m{i}" for i in range(len(members))]
+
+
+def test_a_single_role_prints_no_places_label_and_an_empty_list(tmp_path):
+    out = write(tmp_path, [role("a1", 90)])
+    assert "Posted in" not in out["md"]
+    assert out["json"]["roles"][0]["places"] == []
+
+
+def test_a_hostile_place_is_escaped_in_the_markdown_and_cleaned_in_the_json(tmp_path):
+    cfg = criteria()
+    hostile = "Remote [x](https://evil.example) *go*\u202e\u200b\u2014 now"
+    members = [role("h1", 90, locations=["Austin"]), role("h2", 80, locations=[hostile])]
+    out = write(tmp_path, output.merge_places(members, cfg), cfg)
+    line = next(x for x in out["md"].splitlines() if x.startswith("Posted in"))
+    assert line == ("Posted in 2 locations: Austin; Remote \\[x\\]\\(https://evil.example\\) "
+                    "\\*go\\*- now.")
+    assert "\u202e" not in out["md"] and "\u200b" not in out["md"]
+    place = out["json"]["roles"][0]["places"][1]["locations"][0]
+    assert place == "Remote [x](https://evil.example) *go*- now"
+
+
+def test_a_merged_entry_adds_no_new_role_and_keeps_the_funnel_counts_by_posting(tmp_path):
+    cfg = criteria()
+    plain = [role("a1", 80, locations=["Austin"]), role("c1", 30, locations=["Denver"]),
+             rejected_role("x1")]
+    before = output.build_funnel(rank_input(plain), plain, cfg)
+    merged = output.merge_places(plain, cfg)
+    after = output.build_funnel(rank_input(plain), merged, cfg)
+    assert after == before
+    assert (after["passed"], after["tiers"], after["rejected_by_filters"]) == (
+        2, {"A": 1, "B": 0, "C": 1}, 1)
+    out = write(tmp_path, merged, cfg, scanned=3)
+    assert out["json"]["funnel"] == before
+    assert len(out["json"]["roles"]) == 1
+
+
+def test_ranking_a_merged_list_twice_writes_identical_bytes(tmp_path):
+    cfg = criteria()
+    first = write(tmp_path, output.merge_places(three_places(), cfg), cfg)
+    second = write(tmp_path, output.merge_places(list(reversed(three_places())), cfg), cfg)
+    assert first == {**second, "wrote": first["wrote"]}
+
+
+def test_a_posting_whose_job_has_a_status_set_on_another_posting_is_not_new(tmp_path):
+    scan = tmp_path / "scans" / "2026-11-10"
+    scan.mkdir(parents=True)
+    (scan / "scan-meta.json").write_text("{}", encoding="utf-8")
+    records = [roles_store.RoleRecord(i, "k", "Acme", "Engineer", None, "2026-11-01", DATE,
+                                      "closed" if i == "g1" else "open",
+                                      "2026-11-12" if i == "g1" else None) for i in ("g1", "g2")]
+    roles_store.save_roles(tmp_path, {r.role_id: r for r in records})
+    scored = [dataclasses.replace(role("g2", 90), first_seen=DATE)]
+    assert [r.role_id for r in output.new_roles(tmp_path, rank_input(scored), scored, criteria())[1]] == ["g2"]
+    tracker.append_changes(tmp_path, [tracker.Change("g1", "saved", "2026-11-05", "you", None, None)])
+    assert output.new_roles(tmp_path, rank_input(scored), scored, criteria())[1] == []
+
+
+def test_a_scan_meta_nested_too_deep_to_read_reads_as_missing(tmp_path):
+    folder = tmp_path / "scans" / DATE
+    folder.mkdir(parents=True)
+    (folder / "scan-meta.json").write_text("[" * 200_000, encoding="utf-8")
+    assert output.scan_meta(tmp_path, DATE) == {}

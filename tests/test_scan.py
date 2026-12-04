@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 import pytest
 from helpers import TRACER, board
 
-from jobsearch import cli, clock, directory, fetch, roles_store, scan
+from jobsearch import cli, clock, directory, fetch, roles_store, scan, tracker
 from jobsearch.fetch import TransportError, TransportResponse
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -188,6 +188,41 @@ def test_duplicates_merge_to_the_lowest_role_id_and_the_senior_title_stays(make_
     assert roles[ACME + "101"].duplicates == [ACME + "102"]
     assert roles[ACME + "101"].dedupe_key
     assert ACME + "102" not in roles
+
+
+APPLIED_CARD = '<p class="status"><span class="st st-applied">Applied</span> on 2026-11-17.</p>'
+
+
+def tracked_then_duplicated(make_env, tracked: int, other: int):
+    """Scan one role, track it as applied, then scan a day later with a duplicate listed too."""
+    env = repost_env(make_env)
+    env.scan(one_role(tracked))
+    env.cli("rank")
+    env.cli("track", "--role", ACME + str(tracked), "--to", "applied")
+    env.scan(Web({"acme-robotics": gh((other, "Data Analyst", "Austin, TX"),
+                                      (tracked, "Data Analyst", "Austin, TX"))}), day=DAY2)
+    env.cli("rank")
+    return env
+
+
+def test_a_duplicate_with_a_lower_id_folds_into_the_role_that_holds_a_status(make_env):
+    env = tracked_then_duplicated(make_env, tracked=5, other=3)
+    roles = env.roles()
+    assert list(roles) == [ACME + "5"] and roles[ACME + "5"].duplicates == [ACME + "3"]
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == [ACME + "5"]
+    changes, _ = tracker.read_changes(env.folder)
+    assert tracker.standing(changes, roles, [ACME + "5"]).status == "applied"
+    assert env.cli("track", "--role", ACME + "5")["data"]["status"] == "applied"
+    assert APPLIED_CARD in env.read("board.html").decode("utf-8")
+
+
+def test_a_duplicate_with_a_higher_id_still_folds_into_the_role_that_holds_a_status(make_env):
+    env = tracked_then_duplicated(make_env, tracked=3, other=5)
+    roles = env.roles()
+    assert list(roles) == [ACME + "3"] and roles[ACME + "3"].duplicates == [ACME + "5"]
+    changes, _ = tracker.read_changes(env.folder)
+    assert tracker.standing(changes, roles, [ACME + "3"]).status == "applied"
+    assert APPLIED_CARD in env.read("board.html").decode("utf-8")
 
 
 def test_a_lone_surrogate_in_a_posting_title_does_not_end_the_scan(make_env):
@@ -486,6 +521,143 @@ def test_the_same_day_rerun_keeps_the_closed_and_reopened_lists(make_env):
     again = env.meta("2026-11-18")
     assert again["closed_roles"] == first["closed_roles"] != []
     assert env.roles()[ACME + "2"].closed_on == "2026-11-18"
+
+
+# --------------------------------------------------------------------------------- reposts
+
+
+def repost_env(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    # Every role that scores at all is tier A, so a ranked entry shows up in the Markdown.
+    env.criteria["tiers"] = [{"id": "A", "min_score": 2, "meaning": "Worth full effort"},
+                             {"id": "B", "min_score": 1, "meaning": "Worth a tailored resume"},
+                             {"id": "C", "min_score": 0, "meaning": "Keep in view"}]
+    (env.folder / "config" / "criteria.json").write_text(json.dumps(env.criteria), encoding="utf-8")
+    return env
+
+
+def one_role(number: int, title: str = "Data Analyst", place: str = "Austin, TX") -> Web:
+    return Web({"acme-robotics": gh((number, title, place))})
+
+
+def test_a_role_back_under_a_new_id_is_linked_and_its_ranked_entry_says_so(make_env):
+    from jobsearch import output
+    env = repost_env(make_env)
+    env.scan(one_role(1))
+    outcome = env.scan(one_role(2), day=DAY2)
+    again = env.roles()[ACME + "2"]
+    assert (again.repost_of, again.first_seen, again.last_seen) == (
+        ACME + "1", "2026-11-17", "2026-11-18")
+    assert [r["role_id"] for r in env.meta("2026-11-18")["reposted_roles"]] == [ACME + "2"]
+    assert outcome.new_roles == []  # first_seen is carried, so the repost is not new
+    assert env.meta("2026-11-17")["reposted_roles"] == []
+    env.cli("rank")
+    text = (env.folder / "ranked" / "ranked-2026-11-18.md").read_text(encoding="utf-8")
+    assert "Reposted, first seen 2026-11-17." in text
+    assert text.index("Tier A, score") < text.index("Reposted, first seen")
+    rank_input = roles_store.load_rankable(env.folder)
+    scored = output.score_all(rank_input.facts, env.criteria, DAY2.date())
+    assert [r.role_id for r in output.new_roles(env.folder, rank_input, scored, env.criteria)[1]
+            ] == []
+    payload = json.loads((env.folder / "ranked" / "ranked-2026-11-18.json").read_text("utf-8"))
+    assert payload["roles"][0]["repost_of"] == ACME + "1"
+
+
+def test_a_role_that_is_not_a_repost_prints_no_reposted_line(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1))
+    env.cli("rank")
+    text = (env.folder / "ranked" / "ranked-2026-11-17.md").read_text(encoding="utf-8")
+    assert "Reposted" not in text
+    assert env.roles()[ACME + "1"].repost_of is None
+
+
+def test_a_different_set_of_places_is_not_a_repost(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1, place="Austin, TX"))
+    env.scan(one_role(2, place="Boston, MA"), day=DAY2)
+    assert env.roles()[ACME + "2"].repost_of is None
+    assert env.meta("2026-11-18")["reposted_roles"] == []
+
+
+def test_a_first_scan_links_nothing(make_env):
+    env = repost_env(make_env)
+    env.scan(Web({"acme-robotics": gh((1, "Data Analyst", "Austin, TX"),
+                                      (2, "Data Analyst II", "Austin, TX"))}))
+    assert [r.repost_of for r in env.roles().values()] == [None, None]
+    assert env.meta("2026-11-17")["reposted_roles"] == []
+
+
+def test_a_record_with_no_stored_key_is_never_a_match(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1))
+    roles = env.roles()
+    roles[ACME + "1"].dedupe_key = None
+    roles_store.save_roles(env.folder, roles)
+    env.scan(one_role(2), day=DAY2)
+    assert env.roles()[ACME + "2"].repost_of is None
+
+
+def test_a_composed_and_a_decomposed_accent_match(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1, title="Data Analyst", place="Montr\u00e9al, QC"))
+    env.scan(one_role(2, title="DATA  analyst", place="Monitoring"), day=DAY2)
+    assert env.roles()[ACME + "2"].repost_of is None
+    env.scan(one_role(3, title="data analyst", place="Montre\u0301al, QC"), day=DAY3)
+    assert env.roles()[ACME + "3"].repost_of == ACME + "1"
+
+
+def closed_copies(env, *copies: tuple[int, str, str]) -> None:
+    """Add closed records with role 5's key: (number, first_seen, last_seen)."""
+    roles = env.roles()
+    old = roles[ACME + "5"]
+    for number, first, last in copies:
+        roles[ACME + str(number)] = roles_store.RoleRecord(
+            role_id=ACME + str(number), board_key=old.board_key, company=old.company,
+            title=old.title, dedupe_key=old.dedupe_key, first_seen=first, last_seen=last,
+            status="closed", closed_on=last)
+    roles_store.save_roles(env.folder, roles)
+
+
+def test_with_several_matches_the_latest_last_seen_leads_and_the_earliest_first_seen_stays(
+        make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(5))
+    env.scan(Web({"acme-robotics": gh((1, "Other Role", "Austin, TX"))}), day=DAY2)
+    closed_copies(env, (7, "2026-11-10", "2026-11-12"), (9, "2026-11-11", "2026-11-12"))
+    env.scan(one_role(11), day=DAY3)
+    linked = env.roles()[ACME + "11"]
+    assert linked.repost_of == ACME + "5"  # last seen 2026-11-17, the latest of the three
+    assert linked.first_seen == "2026-11-10"  # the earliest of the three
+
+
+def test_with_matches_last_seen_on_one_day_the_lowest_role_id_leads(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(5))
+    env.scan(Web({"acme-robotics": gh((1, "Other Role", "Austin, TX"))}), day=DAY2)
+    closed_copies(env, (9, "2026-11-11", "2026-11-17"), (7, "2026-11-12", "2026-11-17"))
+    env.scan(one_role(11), day=DAY3)
+    assert env.roles()[ACME + "11"].repost_of == ACME + "5"  # 5, 7 and 9 all last seen the 17th
+
+
+def test_the_same_day_rerun_keeps_the_repost_link_and_lists_it_again(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1))
+    env.scan(one_role(2), day=DAY2)
+    first = env.meta("2026-11-18")["reposted_roles"]
+    env.scan(one_role(2), day=DAY2, refresh=False)
+    assert env.meta("2026-11-18")["reposted_roles"] == first != []
+    assert env.roles()[ACME + "2"].repost_of == ACME + "1"
+
+
+def test_an_older_role_line_with_no_repost_field_loads_with_none(make_env):
+    env = repost_env(make_env)
+    env.scan(one_role(1))
+    path = env.folder / "roles" / "roles.jsonl"
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    del record["repost_of"]
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert env.roles()[ACME + "1"].repost_of is None
 
 
 # ---------------------------------------------------------------------------- the command

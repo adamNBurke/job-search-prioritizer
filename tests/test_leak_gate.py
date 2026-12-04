@@ -16,6 +16,7 @@ New denylist kind? Add a variant test and a sentinel render in leak_check.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import shutil
@@ -641,6 +642,63 @@ def test_binary_file_fails(capsys, tree):
     assert "FAIL latin.txt:0 binary-file" in out
 
 
+def pinned_policy(tmp_path: Path, allowlist) -> Path:
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    policy["binary_allowlist"] = allowlist
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    return path
+
+
+PICTURE_A = b"\x89PNG\x00picture-a"
+PICTURE_B = b"\x89PNG\x00picture-b"
+
+
+def test_a_swapped_picture_fails_and_prints_both_hashes(capsys, tree, tmp_path):
+    pinned = hashlib.sha256(PICTURE_A).hexdigest()
+    found = hashlib.sha256(PICTURE_B).hexdigest()
+    put(tree, "pics/a.png", PICTURE_B)
+    policy = pinned_policy(tmp_path, {"pics/a.png": pinned})
+    code = leak_check.run(tree, None, False, policy)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL pics/a.png:0 binary-hash" in out
+    assert pinned in out
+    assert found in out
+
+
+def test_an_allowlisted_picture_with_its_pinned_hash_passes(capsys, tree, tmp_path):
+    put(tree, "pics/a.png", PICTURE_A)
+    policy = pinned_policy(tmp_path, {"pics/a.png": hashlib.sha256(PICTURE_A).hexdigest()})
+    assert leak_check.run(tree, None, False, policy) == 0
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "allowlist",
+    [
+        ["pics/a.png"],
+        {"pics/a.png": ""},
+        {"pics/a.png": "a" * 63},
+        {"pics/a.png": "A" * 64},
+    ],
+    ids=["old-list", "empty-hash", "short-hash", "upper-case-hash"],
+)
+def test_an_allowlist_without_hashes_is_a_config_error(capsys, tree, tmp_path, allowlist):
+    put(tree, "pics/a.png", PICTURE_A)
+    assert leak_check.run(tree, None, False, pinned_policy(tmp_path, allowlist)) == 2
+    capsys.readouterr()
+
+
+def test_the_shipped_policy_pins_every_screenshot():
+    allowlist = json.loads(POLICY.read_text(encoding="utf-8"))["binary_allowlist"]
+    shots = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "demo/casey-ops/screenshots").glob("*.png"))
+    assert sorted(allowlist) == shots
+    assert len(shots) == 3
+    for rel, pin in allowlist.items():
+        assert pin == hashlib.sha256((REPO / rel).read_bytes()).hexdigest(), rel
+
+
 def test_git_directories_are_skipped(capsys, tree):
     put(tree, ".git/config", "mail " + "jane.doe" + AT + "corp-mail.test\n")
     code, _, _ = gate(capsys, tree)
@@ -766,3 +824,33 @@ def test_self_scan_of_the_shipping_tree_is_clean(capsys, tmp_path):
     code, out, _ = gate(capsys, copy)
     assert code == 0, out
     assert out.strip().splitlines()[-1].startswith("leak gate: PASS (pattern rules only")
+
+
+POLICY_HASH_SENTENCE = "leak gate: ERROR the leak policy's binary_allowlist must map each path to a sha256 hash"
+
+
+@pytest.mark.parametrize(
+    "allowlist, entry",
+    [
+        ({"pics/a.png": ""}, "pics/a.png"),
+        ({"pics/a.png": "a" * 63}, "pics/a.png"),
+        ({"pics/a.png": "A" * 64}, "pics/a.png"),
+        ({"pics/ok.png": "a" * 64, "pics/bad.png": "z" * 64}, "pics/bad.png"),
+    ],
+    ids=["empty-hash", "short-hash", "upper-case-hash", "second-entry-bad"],
+)
+def test_a_bad_hash_in_the_allowlist_names_the_entry(capsys, tree, tmp_path, allowlist, entry):
+    assert leak_check.run(tree, None, False, pinned_policy(tmp_path, allowlist)) == 2
+    assert capsys.readouterr().err == f'{POLICY_HASH_SENTENCE}; check "{entry}"\n'
+
+
+def test_an_allowlist_that_is_not_a_mapping_has_no_entry_to_name(capsys, tree, tmp_path):
+    assert leak_check.run(tree, None, False, pinned_policy(tmp_path, ["pics/a.png"])) == 2
+    assert capsys.readouterr().err == f"{POLICY_HASH_SENTENCE}\n"
+
+
+def test_a_pinned_picture_that_is_missing_from_the_tree_is_skipped(capsys, tree, tmp_path):
+    put(tree, "readme.txt", "harmless\n")
+    policy = pinned_policy(tmp_path, {"pics/gone.png": hashlib.sha256(PICTURE_A).hexdigest()})
+    assert leak_check.run(tree, None, False, policy) == 0
+    assert "binary" not in capsys.readouterr().out

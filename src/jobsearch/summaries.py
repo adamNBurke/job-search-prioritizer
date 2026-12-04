@@ -8,8 +8,11 @@ Logic: render_intake(answers, criteria) turns profile/answers.json into one labe
 topic, in the answers.json field order, ending with how to correct it. render_titles(evidence,
 decisions, criteria) lists the kept title families in config order, each with its count stated as
 "N of M sampled postings" from the evidence the family carries, then the dropped families.
-render_funnel(folder, rank_input, scored, criteria) lists every count of one scan and ends with
-output.funnel_line verbatim. Each function returns text only; the command that owns the state
+render_funnel(folder, rank_input, scored, criteria) opens with the new tier A and B roles (a count
+sentence and each role's full entry from output._role_block, or one line saying there are none,
+by output.new_roles, then one sentence per role the tool moved or held for this scan, from
+tracker.news), then lists every count of one scan and ends with output.funnel_line
+verbatim. Each function returns text only; the command that owns the state
 writes it: criteria-build writes profile/summary.md, titles-apply writes titles/summary-<date>.md
 and output.write_ranked writes ranked/funnel-<date>.md beside the ranked files.
 Guardrails: every value that came from the user, a resume or a posting goes through
@@ -26,12 +29,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jobsearch import families
+from jobsearch import families, roles_store, tracker
 from jobsearch.criteria_build import first_choice_key
-from jobsearch.output import build_funnel, funnel_text, md_escape, rejection_counts, scan_meta
+from jobsearch.output import (_role_block, build_funnel, funnel_text, is_held, md_escape,
+                              new_roles, rejection_counts, role_tier, scan_meta)
 from jobsearch.roles_store import RankInput
 from jobsearch.scoring import ScoredRole
 
+FIRST_SCAN_LEAD = "First scan, so every tier A and B role is new."
+FIRST_SCAN_EMPTY = "First scan. No tier A or B roles this time."
 NONE_GIVEN = "none given"
 SKIPPED = "skipped"
 NOT_STATED = "not stated"
@@ -244,6 +250,44 @@ def _boards(folder: Path, scan_date: str) -> tuple[int, list[str]]:
     return read, sorted(failed)
 
 
+STATUS_NEWS = {
+    "open_again": "{title} at {company} is open again, so the tool put it back in Saved.",
+    "archived": "{title} at {company} was archived on {date}. Its posting closed before you applied.",
+    "kept_archived": ("{title} at {company} was reposted and stays archived, because you archived "
+                      "it. If that is wrong, tell Claude to clear its status."),
+}
+
+
+def _status_news(folder: Path, scan_date: str) -> list[str]:
+    """One sentence per role the tool moved or held for this scan, in tracker.news's order."""
+    roles = roles_store.load_roles(folder)
+    news = tracker.news(folder, scan_date)
+    return [line for kind, template in STATUS_NEWS.items() for role_id in news[kind]
+            for line in (template.format(title=md_escape(roles[role_id].title),
+                                         company=md_escape(roles[role_id].company),
+                                         date=md_escape(scan_date)), "")]
+
+
+def _lead(folder: Path, rank_input: RankInput, scored: list[ScoredRole], criteria: dict
+          ) -> list[str]:
+    """The section that opens the funnel file: the new tier A and B roles, each as the ranked
+    file's own full entry (tier A first), or one line saying there are none. The entries come from
+    output._role_block, so posting text is escaped exactly as in ranked-<date>.md."""
+    previous, new = new_roles(folder, rank_input, scored, criteria)
+    if previous is None:
+        sentence = FIRST_SCAN_LEAD if new else FIRST_SCAN_EMPTY
+    elif new:
+        sentence = f"{len(new)} new since the scan of {md_escape(previous)}."
+    else:
+        sentence = f"Nothing new since the scan of {md_escape(previous)}."
+    lines = ["## New tier A and B roles", "", sentence, ""]
+    for role in new:
+        tier = role_tier(role, criteria)
+        lines += _role_block(role, tier, 0, is_held(role, tier, criteria))
+    lines += _status_news(folder, rank_input.scan_date)
+    return lines
+
+
 def render_funnel(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
                   criteria: dict) -> str:
     """The text of ranked/funnel-<scan date>.md: every count of the scan, in the order a role
@@ -260,6 +304,7 @@ def render_funnel(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
         "# What the scan found", "",
         f"Scan date {md_escape(rank_input.scan_date)}. "
         f"Scoring config version {md_escape(str(criteria['criteria_version']))}.", "",
+        *_lead(folder, rank_input, scored, criteria),
         "## Where the roles came from", "",
     ]
     if read or failed:

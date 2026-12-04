@@ -17,8 +17,6 @@ changed ranked file shape needs docs/data-files.md and tests/test_output.py upda
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import re
 import shutil
@@ -28,7 +26,7 @@ from pathlib import Path
 import pytest
 from helpers import PERSONA_NAMES
 
-from jobsearch import clock, cli, directory, fetch
+from jobsearch import clock, cli, criteria_store, directory, fetch, roles_store, scoring
 from jobsearch.commands import rank as rank_command
 from jobsearch.fetch import TransportResponse
 from jobsearch.netguard import ATS_HOSTS, board_url
@@ -291,11 +289,33 @@ def test_pasted_duplicate_and_board_duplicate_keep_the_funnel_balanced(casey):
 def test_a_posting_with_no_description_passes_through_with_a_skills_gap(casey):
     casey.rank_from_answers()
     data = casey.ranked_json()
-    role = next(r for r in data["roles"] if r["role_id"] == "greenhouse:northwind-example:4100009")
-    assert "Your skills in the description" in role["gaps"]
-    rows = list(csv.DictReader(io.StringIO(casey.ranked_path("csv").read_text(encoding="utf-8-sig"))))
-    row = next(r for r in rows if r["role_id"] == role["role_id"])
-    assert "Your skills in the description" in row["gaps"]
+    lead = next(r for r in data["roles"] if r["role_id"] == "greenhouse:northwind-example:4100001")
+    # 4100009 is the fixture's one posting with no description. It passes the filters and is a
+    # member of 4100001's entry (same company and title, another place), so it has no entry of its
+    # own: the ranked JSON lists it under places, and the CSV holds the lead's row only.
+    member = "greenhouse:northwind-example:4100009"
+    assert member in [p["role_id"] for p in lead["places"]]
+    assert member not in [r["role_id"] for r in data["roles"]]
+    rejected = json.loads(casey.ranked_path("json").with_name(
+        f"rejected-{TODAY.date().isoformat()}.json").read_text(encoding="utf-8"))
+    assert member not in [r["role_id"] for r in rejected["rejected"]]
+    folder = casey.folder
+    criteria = criteria_store.load_criteria(folder)
+    rank_input = roles_store.load_rankable(folder)
+    scored = scoring.score_all(rank_input.facts, criteria, TODAY.date())
+    assert "Your skills in the description" in next(
+        s for s in scored if s.role_id == member).gaps
+
+
+def test_the_demo_persona_gets_one_northwind_entry_for_the_two_places(casey):
+    casey.rank_from_answers()
+    data = casey.ranked_json()
+    assert len(data["roles"]) == 4
+    assert data["funnel"]["passed"] == 5
+    assert sum(data["funnel"]["tiers"].values()) == 5
+    text = casey.ranked_path("md").read_text(encoding="utf-8")
+    assert "23 scanned, 5 passed filters, 1 A, 1 B, 3 C" in text
+    assert "Posted in 2 locations:" in text
 
 
 # Task 3: the live stranger run (opt-in, never in CI) ---------------------------------------------

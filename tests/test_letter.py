@@ -2,9 +2,9 @@
 
 Purpose: prove the README promise that at least 80% of a letter body is the user's own words.
 letter-start makes the folder for one ranked role;
-letter-check refuses to save letter.md when more than 20% of the words of draft.md are not in the
-user's answers (or saved writing samples), and lists tone patterns and lines copied from the
-posting without ever blocking the save for those.
+letter-check refuses to save letter.md when the changed words of draft.md plus its joins are more than 20% of the body
+(the user's answers or saved writing samples are the sources), and lists tone patterns and lines
+copied from the posting without ever blocking the save for those.
 Logic: every test drives cli.main the way the letter skill does. A small data folder holds a
 hand-written ranked JSON file; one end-to-end test uses the staged casey-ops workspace from
 test_stranger_pipeline (offline fixture boards) so the role comes from a real ranked file.
@@ -182,11 +182,11 @@ def test_a_draft_over_the_cap_blocks_the_save_and_names_the_share(folder, capsys
     assert "36%" in out["error"] and "check.md" in out["error"]
     report = (target / "check.md").read_text(encoding="utf-8")
     first = report.split("## Lines that may")[0]
-    assert ("10 of 28 words in the letter body (36%) are not from your answers or samples. "
-            "The most allowed is 20%.") in first
+    assert ("10 of 28 words in the letter body are not from your answers or samples, and joins "
+            "add 0. That is 10 of 28 (36%), and the most allowed is 20%.") in first
     assert first.index("- Line 3:") < first.index("- Line 2:")
     assert "(9 of 9 words)" in first and "(1 of 11 words)" in first and "Line 1:" not in first
-    assert "was not saved, because more than 20% of the body" in report
+    assert "was not saved, because the changed words and joins are more than 20% of the body" in report
     assert not (target / "letter.md").exists()
 
 
@@ -196,13 +196,28 @@ def test_a_change_of_one_word_in_five_saves_and_two_does_not(folder, capsys):
     out = check(capsys, folder)
     assert out["ok"] is True and out["counts"]["changed_words"] == 1
     report = (target / "check.md").read_text(encoding="utf-8")
-    assert "1 of 5 words in the letter body (20%)" in report
+    assert ("1 of 5 words in the letter body are not from your answers or samples, and joins add 0. "
+            "That is 1 of 5 (20%)") in report
     assert '- Line 1: "Wait times fell by half." (1 of 5 words)' in report
     assert (target / "letter.md").is_file()
     (target / "draft.md").write_text("Wait times fell to half.\n", encoding="utf-8")
     out = check(capsys, folder)
     assert out["ok"] is False and "(40%)" in (target / "check.md").read_text(encoding="utf-8")
     assert "40%" in out["error"]
+
+
+def test_one_join_is_counted_end_to_end(folder, capsys):
+    target = started(folder, capsys,
+                     draft="Wait times fell by a third, I want to work close to the floor.\n")
+    out = check(capsys, folder)
+    assert out["ok"] is True
+    assert out["counts"] == {"changed_words": 0, "joins": 1, "body_words": 14, "tone_hits": 0,
+                             "borrowed": 0}
+    report = (target / "check.md").read_text(encoding="utf-8")
+    assert ("0 of 14 words in the letter body are not from your answers or samples, and joins "
+            "add 1. That is 1 of 14 (8%), and the most allowed is 20%.") in report
+    assert ('- Line 1: "Wait times fell by a third, I want to work close to the floor." (1 join)'
+            in report)
 
 
 def test_a_question_heading_is_not_a_source(folder, capsys):
@@ -218,25 +233,139 @@ def rows(draft: str, source: str = ANSWERS, fixes=None, frame=frozenset()) -> li
 
 
 @pytest.mark.parametrize("sentence, expected", [
-    ("Wait times fell by a third and I want to work close to the floor.", (1, 15)),  # a join
-    ("I rebuilt the intake process for a very regional clinic network.", (1, 11)),   # a word added
-    ("Wait times fell by a half.", (1, 6)),                                          # a word swapped
-    ("I rebuilt the process for a regional clinic network.", (0, 9)),                # a cut
-    ("What is a project you are proud of?", (8, 8)),                                 # a heading
-    ("I rebuilt the intake process for a regional clinic netw.", (1, 10)),           # half a word
+    ("Wait times fell by a third and I want to work close to the floor.", (1, 15, 1)),  # a join
+    ("I rebuilt the intake process for a very regional clinic network.", (1, 11, 0)),   # a word added
+    ("Wait times fell by a half.", (1, 6, 0)),                                          # a word swapped
+    ("I rebuilt the process for a regional clinic network.", (0, 9, 0)),                # a cut
+    ("What is a project you are proud of?", (8, 8, 0)),                                 # a heading
+    ("I rebuilt the intake process for a regional clinic netw.", (1, 10, 0)),           # half a word
 ])
 def test_changed_words_counts_the_words_that_are_not_the_users(sentence, expected):
-    [(number, text, changed, words)] = rows(sentence + "\n")
-    assert (number, text, (changed, words)) == (1, sentence, expected)
+    [(number, text, changed, words, joins)] = rows(sentence + "\n")
+    assert (number, text, (changed, words, joins)) == (1, sentence, expected)
 
 
 def test_reordering_costs_nothing():
-    assert [changed for _, _, changed, _ in rows(TRACED_DRAFT)] == [0, 0, 0]
+    assert [(row[2], row[4]) for row in rows(TRACED_DRAFT)] == [(0, 0), (0, 0), (0, 0)]
 
 
-def test_a_join_costs_only_the_words_added():
+def test_a_join_costs_one_on_top_of_the_words_added():
     [row] = rows("Wait times fell by a third and I want to work close to the floor.\n")
-    assert row[2:] == (1, 15)
+    assert row[2:] == (1, 15, 1)
+
+
+WORKED_ANSWERS = ("## Q\nI ran the support desk for two years, mostly on nights. "
+                  "Wait times fell by a third. I want to work close to the floor.\n")
+WRAPPED_SAMPLE = "I rebuilt the intake process for a regional\nclinic network over two winters.\n"
+
+
+def _costs(sentence: str, source: str = WORKED_ANSWERS) -> list[tuple[int, int, int]]:
+    return [row[2:] for row in rows(sentence + "\n", source)]
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("I ran the support desk mostly on nights.", (0, 8, 0)),
+    ("Wait times fell by a third, I want to work close to the floor.", (0, 14, 1)),
+    ("Wait times fell by a third and I want to work close to the floor.", (1, 15, 1)),
+    ("Wait times fell by a third and so I want to work close to the floor.", (2, 16, 1)),
+    ("Wait times fell by a third; I want to work close to the floor.", (0, 14, 1)),
+    ("Wait times fell by a third, I want to work close to the floor, "
+     "I ran the support desk for two years.", (0, 22, 2)),
+    ("Mostly on nights I ran the support desk.", (0, 8, 1)),
+])
+def test_the_worked_example_costs_0_1_2_and_3(sentence, expected):
+    assert _costs(sentence) == [expected]
+
+
+def test_a_period_between_two_sentences_makes_two_free_sentences():
+    assert _costs("Wait times fell by a third. I want to work close to the floor.") == [
+        (0, 6, 0), (0, 8, 0)]
+
+
+def test_a_tie_goes_to_the_reading_with_the_fewest_joins():
+    sentence = "I led the team through the move."
+    for answers in ("## Q\nI led the team for three years. I led the team through the move to the new office.\n",
+                    "## Q\nI led the team through the move to the new office. I led the team for three years.\n"):
+        assert _costs(sentence, answers) == [(0, 7, 0)]
+
+
+def test_words_added_between_two_runs_of_one_sentence_cost_one_each_and_no_join():
+    assert _costs("I ran the support desk very well for two years.") == [(2, 10, 0)]
+
+
+def test_a_paragraph_with_no_period_is_one_source_sentence():
+    answers = ("## Q\nI ran the support desk for two years and wait times fell by a third "
+               "and I want to work close to the floor\n")
+    assert _costs("I ran the support desk, wait times fell by a third.", answers) == [(0, 11, 0)]
+    assert _costs("Wait times fell by a third, I want to work close to the floor.", answers) == [
+        (0, 14, 0)]
+
+
+def test_a_draft_at_exactly_the_share_saves_and_one_more_changed_word_does_not(folder, capsys):
+    target = started(folder, capsys, draft="Fell by a third and I want to work close.\n")
+    out = check(capsys, folder)
+    assert out["ok"] is True
+    assert (out["counts"]["changed_words"], out["counts"]["joins"], out["counts"]["body_words"]) == (1, 1, 10)
+    assert "(20%)" in (target / "check.md").read_text(encoding="utf-8")
+    (target / "letter.md").unlink()
+    (target / "draft.md").write_text("Fell by a third and so I want to work close.\n", encoding="utf-8")
+    assert check(capsys, folder)["ok"] is False
+    assert not (target / "letter.md").exists()
+
+
+def test_check_md_says_no_joins_found_and_lists_joined_sentences_in_draft_order(folder, capsys):
+    target = started(folder, capsys)
+    check(capsys, folder)
+    report = (target / "check.md").read_text(encoding="utf-8")
+    assert "## Sentences joined from things you said\n\nNo joins found.\n" in report
+    joined = "Wait times fell by a third, I want to work close to the floor."
+    (target / "draft.md").write_text(
+        joined + "\nI rebuilt the intake process for a regional clinic network.\n" + joined + "\n",
+        encoding="utf-8")
+    check(capsys, folder)
+    report = (target / "check.md").read_text(encoding="utf-8")
+    assert "Read these before you send the letter." in report and "No joins found." not in report
+    assert report.index("- Line 1:") < report.index("- Line 3:") and "- Line 2:" not in report
+
+
+def test_a_sample_sentence_wrapped_over_two_lines_is_one_sentence(folder, capsys):
+    target = started(folder, capsys, answers="## Q\n",
+                     draft="I rebuilt the intake process for a regional clinic network over two winters.\n")
+    _sample(folder, "wrapped.md", WRAPPED_SAMPLE)
+    out = check(capsys, folder)
+    assert out["ok"] is True
+    assert (out["counts"]["changed_words"], out["counts"]["joins"], out["counts"]["body_words"]) == (0, 0, 13)
+    assert "No joins found." in (target / "check.md").read_text(encoding="utf-8")
+    # In answers.md every line starts a new sentence, so the second line is a join.
+    assert rows("I rebuilt the intake process for a regional clinic network over two winters.\n",
+                "## Q\n" + WRAPPED_SAMPLE) == [
+        (1, "I rebuilt the intake process for a regional clinic network over two winters.", 0, 13, 1)]
+
+
+def _in_sample(sentence: str, sample: str) -> list[tuple[int, int, int]]:
+    return [row[2:] for row in letters.changed_words(sentence + "\n", ["", sample])]
+
+
+def test_a_cut_across_a_wrapped_sample_line_in_order_is_free():
+    assert _in_sample("I rebuilt the intake process over two winters.", WRAPPED_SAMPLE) == [(0, 8, 0)]
+
+
+def test_the_second_part_of_a_wrapped_sample_sentence_first_is_a_join():
+    assert _in_sample("Over two winters I rebuilt the intake process.", WRAPPED_SAMPLE) == [(0, 8, 1)]
+
+
+def test_a_sample_line_ending_in_a_period_closes_its_sentence():
+    sentence = "Wait times fell by a third, I want to work close to the floor."
+    assert _in_sample(sentence, "Wait times fell by a third.\nI want to work close to the floor.\n") == [
+        (0, 14, 1)]
+
+
+def test_a_blank_line_closes_a_sample_sentence():
+    sentence = "Wait times fell by a third, I want to work close to the floor."
+    assert _in_sample(sentence, "Wait times fell by a third\n\nI want to work close to the floor\n") == [
+        (0, 14, 1)]
+    assert _in_sample(sentence, "Wait times fell by a third\nI want to work close to the floor\n") == [
+        (0, 14, 0)]
 
 
 def test_a_frame_line_is_left_out_of_the_count_and_is_never_a_source():
@@ -247,10 +376,10 @@ def test_a_frame_line_is_left_out_of_the_count_and_is_never_a_source():
     frame = letters.frame_lines(answers)
     assert len(frame) == 4 and "dear ms. rao," in frame
     assert "Rao" not in letters.answer_sources(answers)
-    assert rows(draft, answers, frame=frame) == [(2, "Wait times fell by a third.", 0, 6)]
+    assert rows(draft, answers, frame=frame) == [(2, "Wait times fell by a third.", 0, 6, 0)]
     unframed = rows(draft, answers)
-    assert sum(changed for _, _, changed, _ in unframed) > 0
-    assert {number for number, _, changed, _ in unframed if changed} == {1, 3, 4, 5}
+    assert sum(changed for _, _, changed, _, _ in unframed) > 0
+    assert {number for number, _, changed, _, _ in unframed if changed} == {1, 3, 4, 5}
 
 
 def test_a_line_longer_than_eight_words_under_a_frame_heading_is_not_frame():
@@ -258,7 +387,7 @@ def test_a_line_longer_than_eight_words_under_a_frame_heading_is_not_frame():
     answers = "## Sign-off\n" + long_line + "\n\n" + ANSWERS
     assert letters.frame_lines(answers) == frozenset()
     rows_ = rows(long_line + "\n", answers, frame=letters.frame_lines(answers))
-    assert [row[2:] for row in rows_] == [(10, 10)]
+    assert [row[2:] for row in rows_] == [(10, 10, 0)]
 
 
 def test_only_the_first_two_greeting_lines_are_left_out_of_the_count():
@@ -270,7 +399,7 @@ def test_only_the_first_two_greeting_lines_are_left_out_of_the_count():
     assert frame == {"dear ms. rao,", "hello again,"}
     assert nobel not in letters.answer_sources(answers)
     assert rows(draft, answers, frame=frame) == [
-        (2, nobel, 8, 8), (3, revenue, 8, 8), (4, "Wait times fell by a third.", 0, 6)]
+        (2, nobel, 8, 8, 0), (3, revenue, 8, 8, 0), (4, "Wait times fell by a third.", 0, 6, 0)]
 
 
 def test_a_sixth_sign_off_line_is_counted():
@@ -279,7 +408,7 @@ def test_a_sixth_sign_off_line_is_counted():
     frame = letters.frame_lines(answers)
     assert len(frame) == 5 and invented.casefold() not in frame
     assert invented not in letters.answer_sources(answers)
-    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 7, 7)]
+    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 7, 7, 0)]
 
 
 def test_two_greeting_sections_share_one_allowance():
@@ -289,7 +418,7 @@ def test_two_greeting_sections_share_one_allowance():
     frame = letters.frame_lines(answers)
     assert frame == {"dear ms. rao,", "hello again,"}
     assert invented not in letters.answer_sources(answers)
-    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 5, 5)]
+    assert rows(invented + "\n", answers, frame=frame) == [(1, invented, 5, 5, 0)]
 
 
 def test_a_one_line_greeting_and_a_four_line_sign_off_are_all_left_out():
@@ -299,7 +428,7 @@ def test_a_one_line_greeting_and_a_four_line_sign_off_are_all_left_out():
     assert len(frame) == 5
     draft = ("Dear Ms. Rao,\nWait times fell by a third.\nWith thanks,\nCasey Example\n"
              "555-0142\ncasey.example@example.com\n")
-    assert rows(draft, answers, frame=frame) == [(2, "Wait times fell by a third.", 0, 6)]
+    assert rows(draft, answers, frame=frame) == [(2, "Wait times fell by a third.", 0, 6, 0)]
 
 
 def test_a_framed_draft_saves_end_to_end(folder, capsys):
@@ -318,7 +447,7 @@ def test_a_framed_draft_saves_end_to_end(folder, capsys):
 
 def test_curly_apostrophes_and_case_do_not_hide_a_match():
     sources = ["We didn\u2019t mind the rain.\n"]
-    assert [c for _, _, c, _ in letters.changed_words("we DIDN'T mind the rain.\n", sources)] == [0]
+    assert [c for _, _, c, _, _ in letters.changed_words("we DIDN'T mind the rain.\n", sources)] == [0]
 
 
 def test_an_em_dash_is_named_with_its_line(folder, capsys):
@@ -500,8 +629,8 @@ def test_a_fix_does_not_excuse_other_changes(folder, capsys):
 def test_a_fix_is_a_whole_word_replacement():
     sources = ["I led tehran and teh team.\n"]
     fixes = [("teh", "the")]
-    assert [c for _, _, c, _ in letters.changed_words("I led tehran and the team.\n", sources, fixes)] == [0]
-    assert [c for _, _, c, _ in letters.changed_words("I led theran and the team.\n", sources, fixes)] != [0]
+    assert [c for _, _, c, _, _ in letters.changed_words("I led tehran and the team.\n", sources, fixes)] == [0]
+    assert [c for _, _, c, _, _ in letters.changed_words("I led theran and the team.\n", sources, fixes)] != [0]
 
 
 @pytest.mark.parametrize("fixes", [
@@ -532,6 +661,7 @@ def test_fixes_are_refused_when_they_are_not_typos(folder, capsys, fixes):
     ("million", "billion", "We raised a million dollars in a year."),
     ("two", "ten", "I led two teams at Acme."),
     ("never", "ever", "I never missed a deadline at Acme."),
+    ("none", "note", "I had none of the tools."),
 ])
 def test_a_fix_that_changes_a_number_or_a_negative_word_is_refused(folder, old, new, source):
     (folder / "fixes.json").write_text(_fixes((old, new)), encoding="utf-8")
@@ -647,10 +777,14 @@ def test_a_negation_cut_is_untraced_end_to_end(folder, capsys):
     ("I did not lead the team of twelve engineers.", "Lead the team of twelve engineers."),
     ("I did not lead the team and ship the product on time.", "Ship the product on time."),
     ("I never said I led the team of twelve.", "I led the team of twelve."),
+    ("Nothing about the launch went to plan.", "About the launch went to plan."),
+    ("Neither of us signed the vendor contract.", "Signed the vendor contract."),
+    ("The plan was late, nor was the budget ready.", "Was the budget ready."),
+    ("None of the tickets reached the queue.", "Of the tickets reached the queue."),
     ("I shipped on time, and I did not lead the team of twelve.", "Lead the team of twelve."),
 ])
 def test_a_cut_that_drops_a_negation_costs_every_word(source, draft):
-    [(_, _, changed, words)] = letters.changed_words(draft + "\n", [source + "\n"])
+    [(_, _, changed, words, _)] = letters.changed_words(draft + "\n", [source + "\n"])
     assert changed == words > 0
 
 
@@ -666,13 +800,13 @@ def test_a_cut_that_drops_a_negation_costs_every_word(source, draft):
      "My team shipped it on time.", 6),
 ])
 def test_a_new_clause_after_a_negation_is_still_the_users_own_words(source, draft, words):
-    assert letters.changed_words(draft + "\n", [source + "\n"]) == [(1, draft, 0, words)]
+    assert letters.changed_words(draft + "\n", [source + "\n"]) == [(1, draft, 0, words, 0)]
 
 
 def test_a_negator_in_an_earlier_sentence_or_a_whole_sentence_still_traces():
     source = "I did not lead the team. I built the tool.\n"
-    assert [c for _, _, c, _ in letters.changed_words("I built the tool.\n", [source])] == [0]
-    assert [c for _, _, c, _ in letters.changed_words("I did not lead the team.\n", [source])] == [0]
+    assert [c for _, _, c, _, _ in letters.changed_words("I built the tool.\n", [source])] == [0]
+    assert [c for _, _, c, _, _ in letters.changed_words("I did not lead the team.\n", [source])] == [0]
 
 
 def test_every_markdown_heading_level_is_dropped_from_the_sources():
@@ -682,34 +816,34 @@ def test_every_markdown_heading_level_is_dropped_from_the_sources():
     sources = [letters.answer_sources(answers)]
     for heading in ("Why this role matters to me.", "What you built last year.",
                     "An indented question about the team.", "The smallest heading here."):
-        [(_, _, changed, words)] = letters.changed_words(heading + "\n", sources)
+        [(_, _, changed, words, _)] = letters.changed_words(heading + "\n", sources)
         assert changed == words > 0, heading
     kept = letters.changed_words("#1 priority was the warehouse floor.\nI led the team.\n", sources)
-    assert [c for _, _, c, _ in kept] == [0, 0]
+    assert [c for _, _, c, _, _ in kept] == [0, 0]
 
 
 def test_a_short_sentence_costs_nothing_only_as_a_whole_source_sentence():
     sources = ["I led the team. Yes.\nThanks,\nCasey\n"]
     for sentence, words in (("I.", 1), ("Led.", 1), ("The team.", 2)):
-        assert letters.changed_words(sentence + "\n", sources) == [(1, sentence, words, words)]
+        assert letters.changed_words(sentence + "\n", sources) == [(1, sentence, words, words, 0)]
     for sentence in ("Yes.", "Thanks,", "Casey", "Led the team."):
-        [(_, _, changed, _)] = letters.changed_words(sentence + "\n", sources)
+        [(_, _, changed, _, _)] = letters.changed_words(sentence + "\n", sources)
         assert changed == 0, sentence
 
 
 def test_a_hyphenated_word_is_one_word_and_a_cut_inside_it_is_a_change():
     sources = ["I went to the follow-up meeting.\n"]
     assert letters.changed_words("I went to the follow.\n", sources) == [
-        (1, "I went to the follow.", 1, 5)]
-    assert [c for _, _, c, _ in letters.changed_words("I went to the follow-up meeting.\n",
+        (1, "I went to the follow.", 1, 5, 0)]
+    assert [c for _, _, c, _, _ in letters.changed_words("I went to the follow-up meeting.\n",
                                                          sources)] == [0]
 
 
 def test_an_approved_typo_fix_costs_nothing_in_the_count():
     sources = ["I led teh team.\n"]
-    assert letters.changed_words("I led the team.\n", sources) == [(1, "I led the team.", 4, 4)]
+    assert letters.changed_words("I led the team.\n", sources) == [(1, "I led the team.", 4, 4, 0)]
     assert letters.changed_words("I led the team.\n", sources, [("teh", "the")]) == [
-        (1, "I led the team.", 0, 4)]
+        (1, "I led the team.", 0, 4, 0)]
 
 
 def test_a_rerun_of_letter_start_keeps_a_saved_posting(folder, capsys):
@@ -723,3 +857,186 @@ def test_a_rerun_of_letter_start_keeps_a_saved_posting(folder, capsys):
     assert posting.read_bytes() == before
     out = run_cmd(capsys, folder, "letter-start", "--role", ROLE)
     assert out["warnings"] == [] and posting.read_bytes() == before
+
+
+# The step budget: a runaway input is refused, and the audit's crafted source finishes ------------
+# The tests count steps, never seconds. The caps come from measuring each case once.
+
+CRAFTED_NEGATION = "I did not " + "ship the tool " * 170 + "today."
+CRAFTED_REPEATS = "I " + "ship the tool " * 170 + "today."
+CRAFTED_DRAFT = "Ship the tool " * 170 + "today.\n"
+NEGATION_STEPS_CAP = 3000  # twice the measured 1,167 steps, rounded up to the next 1,000
+REPEAT_STEPS_CAP = 129533  # half the measured 259,066 steps
+STEPS_REFUSAL = ("The check of draft.md stopped before it finished, because the draft, answers.md or a "
+                 "writing sample repeats the same words too many times. Cut the repeats, then check again.")
+
+
+def test_the_crafted_sources_are_about_two_and_a_half_kilobytes():
+    for text in (CRAFTED_NEGATION, CRAFTED_REPEATS, CRAFTED_DRAFT):
+        assert 2300 <= len(text.encode("utf-8")) <= 2600
+
+
+def test_the_crafted_negation_source_finishes_under_a_small_step_cap(monkeypatch):
+    monkeypatch.setattr(letters, "CHECK_STEPS_MAX", NEGATION_STEPS_CAP)
+    [(_, _, changed, words, joins)] = letters.changed_words(CRAFTED_DRAFT, [CRAFTED_NEGATION + "\n"])
+    assert changed == words > 0 and joins == 0
+
+
+def test_the_crafted_repeat_source_finishes_within_the_budget():
+    [(_, _, changed, words, _)] = letters.changed_words(CRAFTED_DRAFT, [CRAFTED_REPEATS + "\n"])
+    assert changed == 0 and words > 0
+
+
+def test_a_check_over_the_step_budget_is_refused_and_writes_nothing(folder, capsys, monkeypatch):
+    target = started(folder, capsys, answers="## Q\n" + CRAFTED_REPEATS + "\n", draft=CRAFTED_DRAFT)
+    monkeypatch.setattr(letters, "CHECK_STEPS_MAX", REPEAT_STEPS_CAP)
+    out = check(capsys, folder)
+    assert out["ok"] is False and out["error"] == STEPS_REFUSAL
+    _no_output(target)
+
+
+# A letter with no body words is refused ----------------------------------------------------------
+
+NO_BODY_ANSWERS = ("## Greeting\nDear Ms. Rao,\n\n## Sign-off\nWith thanks,\nCasey Example\n")
+
+
+@pytest.mark.parametrize("draft", ["Dear Ms. Rao,\nWith thanks,\nCasey Example\n", "...\n---\n"])
+def test_a_draft_with_no_body_is_refused_and_nothing_is_written(folder, capsys, draft):
+    target = started(folder, capsys, answers=NO_BODY_ANSWERS, draft=draft)
+    out = check(capsys, folder)
+    assert out["ok"] is False
+    assert out["error"] == "The draft has no words outside the greeting and sign-off. Write the body in draft.md first."
+    _no_output(target)
+
+
+# The step budget also charges the size of the block and of each haystack probe ---------------------
+
+def test_a_clause_heavy_one_line_sample_is_refused_by_the_size_of_the_block_it_builds(monkeypatch):
+    # About 5 KB of text makes a block of about 1.25 MB (78,000 steps at one step per 16 characters).
+    sample = "we ship, I do y z" + ", I do y z" * 500
+    monkeypatch.setattr(letters, "CHECK_STEPS_MAX", 20000)
+    with pytest.raises(UserError, match="stopped before it finished"):
+        letters.changed_words("Alpha beta gamma.\n", [sample + "\n"])
+
+
+def test_a_large_haystack_probed_by_many_needles_is_refused_by_the_size_of_each_probe(monkeypatch):
+    # The 200 KB block costs 12,499 steps to build, under the cap. Each of the 298 needles then
+    # probes it for 13 steps (3,874 in all, over the cap) where it used to cost one step each.
+    draft = " ".join(f"w{i}" for i in range(300)) + ".\n"
+    monkeypatch.setattr(letters, "CHECK_STEPS_MAX", 14000)
+    with pytest.raises(UserError, match="stopped before it finished"):
+        letters.changed_words(draft, ["a " * 100000 + "\n"])
+
+
+def test_a_run_found_twice_on_one_source_line_counts_joins_from_the_place_it_was_taken():
+    source = ("Alpha beta gamma delta.\n"
+              "Cat sat mat one two three dog fog log hat bat rat one two three pig big wig.\n")
+    # Taken in order from the later place: no changed word, no join.
+    assert letters.changed_words("Dog fog log one two three pig big wig.\n", [source]) == [
+        (1, "Dog fog log one two three pig big wig.", 0, 9, 0)]
+    # The later place, then a run from before it: one join.
+    assert letters.changed_words("One two three pig big wig dog fog log.\n", [source]) == [
+        (1, "One two three pig big wig dog fog log.", 0, 9, 1)]
+
+
+# A refused check leaves the files of an earlier check as they were ---------------------------------
+
+def _earlier_files(target: Path) -> dict[str, bytes]:
+    (target / "letter.md").write_text("An earlier letter.\n", encoding="utf-8")
+    (target / "check.md").write_text("An earlier report.\n", encoding="utf-8")
+    return {p.name: p.read_bytes() for p in target.iterdir()}
+
+
+def test_a_check_refused_for_its_steps_leaves_an_earlier_letter_and_report_alone(folder, capsys, monkeypatch):
+    target = started(folder, capsys, answers="## Q\n" + CRAFTED_REPEATS + "\n", draft=CRAFTED_DRAFT)
+    before = _earlier_files(target)
+    monkeypatch.setattr(letters, "CHECK_STEPS_MAX", REPEAT_STEPS_CAP)
+    assert check(capsys, folder)["error"] == STEPS_REFUSAL
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == before
+
+
+def test_a_check_refused_for_no_body_leaves_an_earlier_letter_and_report_alone(folder, capsys):
+    target = started(folder, capsys, answers=NO_BODY_ANSWERS, draft="Dear Ms. Rao,\nWith thanks,\nCasey Example\n")
+    before = _earlier_files(target)
+    assert check(capsys, folder)["ok"] is False
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == before
+
+
+# A list item, a heading or a line with no words does not run on in a writing sample ---------
+
+HALVES_DRAFT = "Wait times fell by a third last quarter and I want to work close to the floor every day."
+FIRST_HALF = "Wait times fell by a third last quarter"
+SECOND_HALF = "I want to work close to the floor every day"
+
+
+@pytest.mark.parametrize("sample", [
+    f"- {FIRST_HALF}\n- {SECOND_HALF}\n",
+    f"* {FIRST_HALF}\n* {SECOND_HALF}\n",
+    f"1. {FIRST_HALF}\n2. {SECOND_HALF}\n",
+    f"1) {FIRST_HALF}\n  2) {SECOND_HALF}\n",
+    f"# {FIRST_HALF}\n{SECOND_HALF}\n",
+    f"{FIRST_HALF}\n---\n{SECOND_HALF}\n",
+])
+def test_a_list_item_a_heading_and_a_line_with_no_words_each_end_the_sentence_before_them(sample):
+    assert _in_sample(HALVES_DRAFT, sample) == [(1, 19, 1)]
+
+
+def test_a_heading_between_two_lines_is_a_sentence_by_itself():
+    sample = "Wait times fell by a third\n# Notes\nlast quarter and I want to work close to the floor every day\n"
+    assert _in_sample(HALVES_DRAFT, sample) == [(0, 19, 1)]
+
+
+def test_a_wrapped_list_item_is_one_sentence():
+    sample = "- I rebuilt the intake process for a regional\n  clinic network over two winters\n"
+    assert _in_sample("I rebuilt the intake process for a regional clinic network over two winters.",
+                      sample) == [(0, 13, 0)]
+
+
+def test_two_plain_lines_with_nothing_between_them_are_one_wrapped_sentence():
+    assert _in_sample(HALVES_DRAFT, f"{FIRST_HALF}\n{SECOND_HALF}\n") == [(1, 19, 0)]
+
+
+# A negation in a wrapped sample sentence reaches the lines after it ---------------------------
+
+WRAPPED_NEGATION = "We did not\nship the report on time last quarter.\n"
+SHIP_DRAFT = "Ship the report on time last quarter."
+
+
+def test_a_negation_in_a_wrapped_sample_sentence_reaches_the_next_line():
+    assert _in_sample(SHIP_DRAFT, WRAPPED_NEGATION) == [(7, 7, 0)]
+
+
+def test_the_same_sample_sentence_on_one_line_gives_the_same_count():
+    assert _in_sample(SHIP_DRAFT, "We did not ship the report on time last quarter.\n") == [(7, 7, 0)]
+
+
+def test_a_clause_on_the_earlier_line_frees_the_wrapped_line_after_it():
+    sample = "We did not finish, and we shipped\nthe report on time last quarter.\n"
+    assert _in_sample("The report on time last quarter.", sample) == [(0, 6, 0)]
+    one_line = "We did not finish, and we shipped the report on time last quarter.\n"
+    assert _in_sample("The report on time last quarter.", one_line) == [(0, 6, 0)]
+
+
+def test_a_negation_in_an_earlier_sentence_does_not_reach_a_new_one():
+    sample = "We did not ship.\nThe report was on time last quarter\n"
+    assert _in_sample("The report was on time last quarter.", sample) == [(0, 7, 0)]
+
+
+def test_in_the_answers_every_line_is_its_own_sentence_so_a_negation_stays_on_its_line():
+    assert [row[2:] for row in rows(SHIP_DRAFT + "\n", "## Q\n" + WRAPPED_NEGATION)] == [(0, 7, 0)]
+
+
+def test_a_negation_reaches_the_wrapped_line_when_a_fix_builds_a_second_block():
+    assert [row[2:] for row in letters.changed_words(
+        SHIP_DRAFT + "\n", ["", WRAPPED_NEGATION], [("did", "dig")])] == [(7, 7, 0)]
+
+
+# What the JSON says about check.md, which the letter skill reads --------------------------------
+
+def test_a_refusal_lists_no_check_md_and_a_check_over_the_limit_lists_it(folder, capsys):
+    target = started(folder, capsys, draft="  \n\n")
+    refused = check(capsys, folder)
+    assert refused["ok"] is False and refused["wrote"] == [] and not (target / "check.md").exists()
+    (target / "draft.md").write_text(OVER_DRAFT, encoding="utf-8")
+    over = check(capsys, folder)
+    assert over["ok"] is False and over["wrote"] == [f"{letters.letter_rel(ROLE)}/check.md"]

@@ -159,3 +159,9 @@ def write_ranked(folder: Path, scan_date: str, roles: list[dict], version: str =
     path.write_text(json.dumps({"schema_version": 1, "criteria_version": version,
                                 "scan_date": scan_date, "roles": roles}), encoding="utf-8")
     return path
+
+
+def tracker_lines(env) -> list[dict]:
+    """Every line of the data folder's status file, oldest first."""
+    text = (env.folder / "feedback" / "tracker.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines()]

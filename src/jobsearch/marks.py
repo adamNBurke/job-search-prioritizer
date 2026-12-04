@@ -84,13 +84,17 @@ def add_mark(folder: Path, role_id: str, verdict: str, note_path: Path | None) -
             f"The role {output.shown(role_id)} is not in the latest ranked file. "
             "Run rank, then mark a role from that list.")
     note = _read_note(note_path, folder) if note_path is not None else None
+    try:
+        tier, score = str(role["tier"]), int(role["score"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        raise UserError("The latest ranked file is damaged. Run rank again.") from None
     mark = Mark(
         marked_at=clock.iso_z(clock.now_utc()),
         role_id=role_id,
         verdict=verdict,
         note=note,
-        tier_at_time=str(role["tier"]),
-        score_at_time=int(role["score"]),
+        tier_at_time=tier,
+        score_at_time=score,
         criteria_version=str(ranked["criteria_version"]),
         ranked_file=f"{paths.LAYOUT['ranked']}/{ranked_path.name}",
     )

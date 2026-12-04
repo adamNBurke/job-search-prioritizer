@@ -22,6 +22,8 @@ job-search-prioritizer is a [Claude Code](https://code.claude.com/docs) plugin f
   a cover letter, at least 80% your own words (optional)
 ```
 
+Every scan and rank also writes `board.html` in your data folder, a page of your tier A and B roles with what is new marked and listed first, and a tracker that holds each role you have given a status. To give a role a status (saved, applied, interviewing, rejected or archived), tell Claude, for example "I applied to the Operations Manager role at Acme", and the [track skill](skills/track/SKILL.md) records it with the date. It opens in your browser when something is new. A rerun is the [scan skill](skills/scan/SKILL.md) again, and its results open with the new roles. To open it again without a scan, ask Claude to open your board.
+
 It runs only when you start it, and only inside Claude Code. Its skills rely on Claude Code features such as the [plugin marketplace](https://code.claude.com/docs/en/discover-plugins) and its pick-from-a-list questions, so it does not run in [Codex](https://github.com/openai/codex) or other AI agents. I use it on macOS, and automated checks run its tests and its skills in real terminals on macOS, Windows and Linux for every change. Reports from Windows and Linux users are welcome through the [Bug report form](https://github.com/adamNBurke/job-search-prioritizer/issues/new/choose).
 
 ## Why prioritization
@@ -38,15 +40,17 @@ It reads the public job boards that companies host on [Greenhouse](https://www.g
 
 ## See a full run
 
-A full run on a fictional job seeker, Casey, lives in the folder [`demo/casey-ops/`](demo/casey-ops/). It shows the interview answers, the ranked list and a cover letter in which at least 80% of the words are Casey's own (the check counted 7 of 348 body words as changed), with nothing real in it.
+A full run on a fictional job seeker, Casey, lives in the folder [`demo/casey-ops/`](demo/casey-ops/). It shows the interview answers, the ranked list and a cover letter in which at least 80% of the words are Casey's own (the check counted 7 of 348 body words as changed, plus 1 join), with nothing real in it.
 
 Start with the [walkthrough of the demo](demo/casey-ops/README.md). It says what each file shows and who wrote it: Casey, the agent, or the code.
 
-Screenshots of the tool running in Claude Code on Casey's fictional data:
+To see the results board, download [`demo/casey-ops/3-ranked/board.html`](demo/casey-ops/3-ranked/board.html) and open it in a browser, since GitHub shows an HTML file as source.
+
+Pictures of the tool on Casey's fictional data. The first and the last are screenshots of it running in Claude Code. The middle one is the ranked list, rendered from the file the tool wrote:
 
 ![The interview asks which job titles you want and shows a pick-all-that-fit list, with a one-line reason under each title.](demo/casey-ops/screenshots/interview-picker.png)
 
-![The ranked list: one tier A role, one tier B role and one tier C role, each with the reason it fits first and a link to apply, then a funnel of 23 roles scanned.](demo/casey-ops/screenshots/ranked-list.png)
+![The ranked list: one tier A role posted in two locations, one tier B role and the top two tier C roles, each with the reason it fits first and a link to apply, then a funnel of 23 roles scanned and one pasted.](demo/casey-ops/screenshots/ranked-list.png)
 
 ![A saved cover letter shown whole in the chat, followed by an invitation to react in your own words.](demo/casey-ops/screenshots/letter.png)
 
@@ -89,7 +93,7 @@ Claude Code does not update a plugin from a third-party marketplace on its own u
 
 Without auto-update you get new versions when you run `/plugin marketplace update job-search-prioritizer`. You receive a new copy only when a new version is released.
 
-New features arrive in point releases. Next, I plan a results page of your A and B roles that opens in your browser, and a status for each role (saved, applied, interviewing and so on) that you set by talking to Claude.
+New features arrive in point releases. The latest is a status for each role (saved, applied, interviewing and so on) that you set by talking to Claude.
 
 ## What it will not do
 
@@ -111,7 +115,7 @@ The [letter skill](skills/letter/SKILL.md) (`/job-search-prioritizer:letter`) st
 
 Two checks back this up, and both are code, not a promise from the model:
 
-- A word check counts every word in the letter body that is not from your answers or the writing samples you saved, a suggested wording you picked included. It refuses to save the letter when those words are more than 20% of the body, and it names the sentences with the most changed words. Reordering and cutting cost nothing. It counts words, not facts, and it cannot judge whether your order and choices are good, so read the letter before you send it.
+- A word check counts every word in the letter body that is not from your answers or the writing samples you saved, a suggested wording you picked included. Joining two of your sentences into one counts as one changed word. It refuses to save the letter when the changed words are more than 20% of the body, and it names the sentences with the most changed words and every joined sentence. Reordering whole sentences and cutting words cost nothing. It counts words, not facts, and it cannot judge whether your order and choices are good, so read the letter before you send it.
 - A tone check names lines that sound machine-written, such as stock phrases, an em dash, or a colon right after a short lead-in. It only advises. You decide what to change.
 
 ## Using it with career-ops
@@ -135,13 +139,14 @@ What was counted is the demo workspace (Casey's fictional search, with 3 job boa
 
 | Skill | Text budget (about tokens) | Before the lean pass | After the lean pass |
 |-------|---------------------------:|---------------------:|--------------------:|
-| Skill list, every session | 275 | 255 | 255 |
-| `start` | 6,075 | 29,852 | 12,829 |
-| `scan` | 2,475 | 4,806 | 4,547 |
-| `review` | 1,225 | 5,259 | 2,942 |
+| Skill list, every session | 325 | 255 | 305 |
+| `start` | 6,175 | 29,852 | 12,829 |
+| `scan` | 2,800 | 4,806 | 4,547 |
+| `review` | 1,325 | 5,259 | 3,868 |
 | `letter` | 2,275 | 5,778 | 3,459 |
 | `feedback` | 800 | 730 | 734 |
 | `status` | 475 | 654 | 592 |
+| `track` | 825 | n/a | 3,225 |
 
 The text budget is the most a skill's own file (or the skill list) may hold at four characters per token, and a test fails any change that grows past it. The review row is a run with three marks. The start figure before the lean pass is from when the skill read all of [docs/data-files.md](docs/data-files.md), and the figure after also counts config/criteria.json, which the earlier count left out.
 

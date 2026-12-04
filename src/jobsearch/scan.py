@@ -10,14 +10,16 @@ directory order, and results are put back by original index, so completion order
 any output. HTTP 404 is "no_board", a FetchError, an unreadable answer or a stale cached copy
 (the network was down) is "failed" with its message, HTTP 200 is "ok" with parsed postings.
 run_scan applies the title gate (a family match and no excluded term), folds duplicates by
-dedupe.dedupe_key (the lowest role_id of a group is kept, the rest are recorded on it), writes
-scans/<date>/postings.jsonl sorted by role_id and scans/<date>/scan-meta.json, and upserts
-roles/roles.jsonl. The funnel always balances: fetched = title_gate_dropped + duplicates_merged
+dedupe.dedupe_key (the member of a group that already has a stored record is kept, else its lowest
+role_id, and the rest are recorded on it), writes scans/<date>/postings.jsonl sorted by role_id and
+scans/<date>/scan-meta.json, and upserts roles/roles.jsonl. The funnel always balances: fetched = title_gate_dropped + duplicates_merged
 + kept. Closing compares each readable board's open roles with EVERY posting the board returned
 (not only the kept ones), so a role the title gate now drops stays open; a role missing from an
 ok or no_board answer is closed with closed_on set, and one that comes back is reopened with its
 first_seen kept. closed_roles lists the roles closed on the scan date, so a same-day re-run
-reports the same list.
+reports the same list. Before the scan's own files, tracker.follow_scan appends the tool's status
+lines: a saved job is archived when its last open posting closed, and a job the tool archived is
+saved again when one of its postings is open again.
 Guardrails: a board that failed to answer never closes its roles: it is named in
 scan-meta with status failed and in the warnings. Workers only fetch and parse; every file write
 happens on the main thread after results are assembled. If no board could be read at
@@ -34,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from jobsearch import clock, dedupe, directory, families, fetch, fsio, paths, roles_store, sources
+from jobsearch import clock, dedupe, directory, families, fetch, fsio, paths, roles_store, sources, tracker
 from jobsearch.directory import BoardEntry, board_key
 from jobsearch.errors import UserError
 from jobsearch.fetch import Transport
@@ -221,30 +223,40 @@ def _failure_warnings(fetches: list[BoardFetch]) -> list[str]:
     return lines
 
 
-def _fold_duplicates(gate_kept: list[Posting]) -> tuple[list[Posting], dict[str, list[str]]]:
-    """Keep the lowest role_id of each dedupe group; return the kept postings and what merged."""
+def _fold_duplicates(gate_kept: list[Posting], roles: dict[str, roles_store.RoleRecord],
+                     changes: list[tracker.Change]) -> tuple[list[Posting], dict[str, list[str]]]:
+    """Keep one posting of each dedupe group; return the kept postings and what merged.
+
+    The keeper is a member that already has a stored record, so a status the user set on its id
+    keeps that record: one whose id has a status first, then the lowest stored id. A group with no
+    stored member keeps its lowest role_id."""
     groups: dict[str, list[Posting]] = {}
     for posting in sorted(gate_kept, key=lambda p: p.role_id):
         groups.setdefault(dedupe.dedupe_key(posting), []).append(posting)
     kept: list[Posting] = []
     merged: dict[str, list[str]] = {}
     for members in groups.values():
-        keeper = members[0]
+        stored = [m for m in members if m.role_id in roles]
+        # shortcut: two stored members that both have a status fold into one record (rare: two
+        # stored postings that came to share a key); upgrade if a user ever reports a lost status.
+        keeper = next((m for m in stored if tracker.status_of(changes, [m.role_id])),
+                      (stored or members)[0])
         kept.append(keeper)
         merged[keeper.role_id] = sorted(
-            {m.role_id for m in members[1:] if m.role_id != keeper.role_id})
+            {m.role_id for m in members if m.role_id != keeper.role_id})
     kept.sort(key=lambda p: p.role_id)
     return kept, merged
 
 
-def _carried_reopened(scan_folder: Path, roles: dict[str, roles_store.RoleRecord],
-                      scan_date: str) -> list[roles_store.RoleRecord]:
-    """Roles an earlier run of this same date reopened and that are still open."""
+def _carried(scan_folder: Path, roles: dict[str, roles_store.RoleRecord], scan_date: str,
+             key: str) -> list[roles_store.RoleRecord]:
+    """Roles an earlier run of this same date listed under `key` of its scan-meta.json
+    (reopened_roles or reposted_roles) and that are still open."""
     try:
         meta = fsio.read_json(scan_folder / "scan-meta.json")
     except (OSError, ValueError):
         return []
-    listed = meta.get("reopened_roles") if isinstance(meta, dict) else None
+    listed = meta.get(key) if isinstance(meta, dict) else None
     found: list[roles_store.RoleRecord] = []
     for item in listed if isinstance(listed, list) else []:
         role = roles.get(item.get("role_id")) if isinstance(item, dict) else None
@@ -271,7 +283,8 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
     fetched_total = sum(len(board.postings) for board in readable)
     gate_kept = [p for board in readable for p in board.postings
                  if title_gate(p.title, compiled) is None]
-    kept_postings, merged = _fold_duplicates(gate_kept)
+    roles = roles_store.load_roles(folder)
+    kept_postings, merged = _fold_duplicates(gate_kept, roles, tracker.read_changes(folder)[0])
     dropped = fetched_total - len(gate_kept)
     merged_total = len(gate_kept) - len(kept_postings)
     per_board_kept: dict[str, int] = {}
@@ -279,9 +292,9 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
         key = f"{posting.ats}:{posting.board_slug}"
         per_board_kept[key] = per_board_kept.get(key, 0) + 1
 
-    roles = roles_store.load_roles(folder)
     scan_folder = folder / paths.LAYOUT["scans"] / scan_date
-    reopened = {r.role_id: r for r in _carried_reopened(scan_folder, roles, scan_date)}
+    reopened = {r.role_id: r for r in _carried(scan_folder, roles, scan_date, "reopened_roles")}
+    reposted = {r.role_id: r for r in _carried(scan_folder, roles, scan_date, "reposted_roles")}
     for posting in kept_postings:
         folded = merged[posting.role_id]
         first_seen = scan_date
@@ -291,11 +304,21 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
                 first_seen = min(first_seen, old.first_seen)
         known = roles.get(posting.role_id)
         if known is None:
+            # A new id with the key of an earlier record is a repost: it links to the match seen
+            # most recently (ties to the lowest id) and keeps the earliest first_seen.
+            key = dedupe.dedupe_key(posting)
+            matches = [r for r in roles.values() if r.dedupe_key == key]
+            repost_of = None
+            if matches:
+                first_seen = min([first_seen, *(m.first_seen for m in matches)])
+                repost_of = max(sorted(matches, key=lambda m: m.role_id), key=lambda m: m.last_seen).role_id
             known = roles[posting.role_id] = roles_store.RoleRecord(
                 role_id=posting.role_id, board_key=f"{posting.ats}:{posting.board_slug}",
                 company=posting.company, title=posting.title, dedupe_key=None,
-                first_seen=first_seen, last_seen=scan_date, status="open",
+                first_seen=first_seen, last_seen=scan_date, status="open", repost_of=repost_of,
             )
+            if repost_of is not None:
+                reposted[known.role_id] = known
         else:
             if known.status == "closed":
                 reopened[known.role_id] = known
@@ -320,6 +343,11 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
     closed_roles = _sorted_summaries(
         [r for r in roles.values() if r.status == "closed" and r.closed_on == scan_date])
     reopened_roles = _sorted_summaries(list(reopened.values()))
+    reposted_roles = _sorted_summaries(list(reposted.values()))
+    # The tool's own status lines go first: an interrupted scan then never leaves a closed saved
+    # role unexplained, because the role's closed_on is still the scan date on a same-day rerun.
+    followed = tracker.follow_scan(folder, roles, scan_date, [r["role_id"] for r in closed_roles],
+                                   reopened, reposted)
 
     meta = {
         "schema_version": 1,
@@ -330,6 +358,7 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
                    "title_gate_dropped": dropped, "duplicates_merged": merged_total},
         "new_roles": new_roles,
         "reopened_roles": reopened_roles,
+        "reposted_roles": reposted_roles,
         "closed_roles": closed_roles,
     }
     fsio.write_jsonl_atomic(scan_folder / "postings.jsonl", [p.to_dict() for p in kept_postings])
@@ -340,6 +369,6 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
         kept=len(kept_postings), title_gate_dropped=dropped, duplicates_merged=merged_total,
         new_roles=new_roles, reopened_roles=reopened_roles, closed_roles=closed_roles,
         warnings=warnings, notes=notes,
-        wrote=[paths.LAYOUT["roles_file"], f"{paths.LAYOUT['scans']}/{scan_date}/postings.jsonl",
+        wrote=([paths.LAYOUT["tracker"]] if followed else []) + [paths.LAYOUT["roles_file"], f"{paths.LAYOUT['scans']}/{scan_date}/postings.jsonl",
                f"{paths.LAYOUT['scans']}/{scan_date}/scan-meta.json"],
     )

@@ -2,6 +2,33 @@
 
 This file lists what changed in each release of job-search-prioritizer, newest first.
 
+## 1.1.0 - 2026-12-04
+
+A results board for your A and B roles, reruns that lead with what is new, and a tracker for the roles you apply to.
+
+### Added
+
+- A results board. Every scan and rank writes `board.html` in your data folder, a page of your tier A and B roles, each with its reason first and a link to apply. It needs no network and no script, and it opens from disk.
+- Reruns that lead with the new roles. A role is new when it first appeared since your earlier scan. The board lists new roles first in each tier and marks them "New", and `ranked/funnel-<date>.md` opens with the new tier A and B roles. When something is new, the scan skill opens the board in your browser.
+- Opening the board again without a scan: ask Claude to open your board.
+- A tracker on the board. Give a role a status (saved, applied, interviewing, rejected or archived) by telling Claude, for example "I applied to the Operations Manager role at Acme", and the new track skill records it with the date. The board shows each role with a status as a card in a lane beside the list, and each lane folds, with the Rejected lane folded when the page opens. A status follows the job: when one posting closes while another with the same company and title is still open, the status moves to the open one, whose card says the other posting closed, and a saved role is archived for you only when its last posting closes, then put back in Saved if a posting of it opens again.
+- Reposts and roles posted in several places. A role that comes back under a new posting id is linked to the earlier one, carries its status and is no longer called new. The same company and title posted at different places is one entry that says "Posted in 2 locations" and lists each place once, with a semicolon between places, counting places that are the same, such as "USA" and "Remote - US", as one.
+- One icon to switch the board between the light and dark theme, in place of two.
+- The points each line added, in a role's detail on the board. For every role they add up to the score the ranked list prints.
+- For maintainers: `tools/clean_room.py` opens a shell on macOS with an empty home folder and only the system folders on its PATH, for trying the install the way a new user would.
+
+### Changed
+
+- The reason lines are reworded in the ranked list, the funnel and the board, so they say the fact and no longer repeat what you asked for. For example, "Remote, which fits what you want." is now "Remote.", "Posted: Posted 7 days ago." is now "Posted: 7 days ago.", and a role with no stated date says "Posted: not stated."
+- A letter sentence joined from two things you said now counts each join as one changed word, toward the 20% of the body that may be other than your own words. Whole sentences in any order, and words cut from one of your sentences, still cost nothing. `check.md` lists every joined sentence so you can read it before you send the letter.
+- The letter check treats "nothing", "neither", "nor" and "none" as negative words, as it treats "not" and "never": keeping the part of your sentence after one of them, without it, counts as changed words, and a typo fix may not change one.
+- For maintainers: the leak check pins a sha256 for each picture it allows in `tools/leak_policy.json` and fails when a picture no longer matches.
+
+### Fixed
+
+- A draft with only a greeting and a sign-off, or with no words at all, is no longer saved as a letter. The check says there is no body and saves nothing.
+- The letter check can no longer run for a long time on answers or samples that repeat the same words many times. It finishes, or stops with a sentence that names the draft.
+
 ## 1.0.2 - 2026-12-01
 
 Five more fixes from the same review of the 1.0.0 code.

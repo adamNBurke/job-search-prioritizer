@@ -11,8 +11,11 @@ Logic
        the network transport with one that serves tests/fixtures/pipeline/http by URL, freezes
        the clock at 2026-11-17 12:00 UTC and zeroes the pacing. No socket is opened.
     2. build_workspace runs the start skill's command order through cli.main: init,
-       profile-import, criteria-build, sample, titles-check, titles-apply,
-       scan, criteria-test, calibrate, function-review, rank, then the letter skill's
+       profile-import, criteria-build, sample, titles-check, titles-apply, an earlier scan
+       dated 2026-11-16 without the Northwind Example board, the 2026-11-17 scan with all
+       three boards (so the rerun marks the Northwind roles new), criteria-test, calibrate, paste of
+       inputs/pasted-posting.txt, function-review, rank, four track calls (saved, applied, interviewing
+       and rejected, one role each, the new tier A role left without a status), then the letter skill's
        letter-start and letter-check on Casey's dictated answers and cut draft (inputs/letter-*).
        Three steps are agent or user written in a real run (the title proposal, the user's decisions, the function-review
        verdicts); here they are demo inputs read from demo/casey-ops/inputs, or written by the
@@ -72,9 +75,18 @@ DEMO_BOARDS = {
     ("ashby", "meridian-example"): "ashby_meridian.json",
 }
 DEMO_DATE = datetime(2026, 11, 17, 12, 0, 0, tzinfo=timezone.utc)
+# The scan before the demo scan. It leaves out the Northwind Example board, so on the demo scan
+# the tier A role is new and the tier B role was seen before.
+EARLIER_DATE = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
+EARLIER_LEFT_OUT = ("greenhouse", "northwind-example")
 SCAN_DATE = "2026-11-17"
 # The role Casey writes the letter for: a tier A operations role on the fixture ranked list.
 DEMO_LETTER_ROLE = "greenhouse:northwind-example:4100001"
+# The statuses Casey gives, one per lane: the tier B role seen before and two tier C Program
+# Manager roles. The pasted role is applied (its id comes from paste).
+DEMO_SAVED_ROLE = "lever:harbor-example:a1000001-0000-4000-8000-000000000006"
+DEMO_INTERVIEW_ROLE = "ashby:meridian-example:b2000001-0000-4000-8000-000000000003"
+DEMO_REJECTED_ROLE = "greenhouse:northwind-example:4100003"
 KEEP_REASON = "Fits the operations work Casey is looking for."
 
 LETTER_REL = letters.letter_rel(DEMO_LETTER_ROLE)
@@ -93,6 +105,7 @@ GENERATED_SOURCES = {
     "1-intake/summary.md": "profile/summary.md",
     "2-titles/proposal-view.md": "titles/proposal-view.md",
     "2-titles/summary.md": f"titles/summary-{SCAN_DATE}.md",
+    "3-ranked/board.html": "board.html",
     "3-ranked/funnel.md": f"ranked/funnel-{SCAN_DATE}.md",
     "3-ranked/ranked.md": f"ranked/ranked-{SCAN_DATE}.md",
     "4-letter/check.md": f"{LETTER_REL}/{letters.CHECK_FILE}",
@@ -169,6 +182,25 @@ def _keep_every_listed_role(workspace: Path) -> int:
     return len(added)
 
 
+def _earlier_scan(workspace: Path) -> None:
+    """Run one scan dated EARLIER_DATE over the boards file without the left-out board."""
+    from jobsearch import clock, directory
+
+    boards_file = directory.DIRECTORY_PATH
+    full_text = boards_file.read_text(encoding="utf-8")
+    full = json.loads(full_text)
+    full["entries"] = [e for e in full["entries"] if (e["ats"], e["slug"]) != EARLIER_LEFT_OUT]
+    boards_file.write_text(json.dumps(full, indent=2, sort_keys=True) + "\n",
+                           encoding="utf-8", newline="\n")
+    demo_clock = clock.now_utc
+    clock.now_utc = lambda: EARLIER_DATE
+    try:
+        _run(workspace, "scan")
+    finally:
+        clock.now_utc = demo_clock
+        boards_file.write_text(full_text, encoding="utf-8", newline="\n")
+
+
 def build_workspace(workspace: Path, demo_root: Path, *, answers_update: dict | None = None) -> None:
     """Run the start skill's command order in `workspace`, reading agent steps from demo inputs."""
     inputs = demo_root / "inputs"
@@ -188,12 +220,18 @@ def build_workspace(workspace: Path, demo_root: Path, *, answers_update: dict | 
     shutil.copyfile(inputs / "titles-decisions.json", workspace / "titles" / "decisions.json")
     _run(workspace, "titles-apply")
 
+    _earlier_scan(workspace)
     _run(workspace, "scan")
     preview = _run(workspace, "criteria-test")
     a_min, b_min = preview["data"].get("proposed_a_min"), preview["data"].get("proposed_b_min")
     if a_min is None or b_min is None:
         raise _stop("ranked", "no role passed the filters, so no cutoffs were proposed.")
     _run(workspace, "calibrate", "--a-min", str(a_min), "--b-min", str(b_min))
+    # Casey pastes one posting from a careers page the boards did not list. Pasting after
+    # calibrate keeps the cutoffs the scan alone proposed, so no other role changes tier.
+    shutil.copyfile(inputs / "pasted-posting.txt", workspace / "profile" / "pasted-posting.txt")
+    pasted = _run(workspace, "paste", "--text-file",
+                  str(workspace / "profile" / "pasted-posting.txt"))["data"]["role_id"]
 
     for _ in range(3):
         review = _run(workspace, "function-review")
@@ -208,6 +246,13 @@ def build_workspace(workspace: Path, demo_root: Path, *, answers_update: dict | 
                         .read_text(encoding="utf-8"))
     if not any(r["tier"] in ("A", "B") for r in ranked["roles"]):
         raise _stop("ranked", "no tier A or B role was found.")
+    # One role per lane. The new tier A role keeps no status, so the list still shows it.
+    for role_id, status, day in (
+            (DEMO_SAVED_ROLE, "saved", "2026-11-16"),
+            (pasted, "applied", SCAN_DATE),
+            (DEMO_INTERVIEW_ROLE, "interviewing", SCAN_DATE),
+            (DEMO_REJECTED_ROLE, "rejected", SCAN_DATE)):
+        _run(workspace, "track", "--role", role_id, "--to", status, "--on", day)
     _build_letter(workspace, inputs)
 
 

@@ -17,6 +17,7 @@ description text needs a sentence check here.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -25,12 +26,13 @@ from pathlib import Path
 import pytest
 from test_stranger_pipeline import PIPELINE, SCAN_DATE, Env, default_bodies, stage
 
+from jobsearch import tracker
 from jobsearch.netguard import ATS_HOSTS, board_url
 from jobsearch.sources.text import html_to_text
 
 INJECTION_SLUG = "injection-example"
 ALLOWED_TOP = {"jobsearch.workspace.json", ".gitignore", "cache", "profile", "config", "scans",
-               "roles", "ranked"}
+               "roles", "ranked", "board.html"}
 HOSTILE_MARKERS = ("‮", "​")
 
 
@@ -131,10 +133,16 @@ def test_injection_posting_leaves_the_profile_and_criteria_alone(injected):
     assert after == injected.criteria_before
 
 
+def ranked_and_board(env: Env, suffix: str) -> str:
+    """One ranked file's text, or the board page for the suffix "html"."""
+    path = env.folder / "board.html" if suffix == "html" else env.ranked_path(suffix)
+    return path.read_text(encoding="utf-8")
+
+
 def test_no_description_sentence_reaches_any_ranked_file(injected):
     sentences = hostile_sentences(injection_jobs())
-    for suffix in ("md", "json", "csv"):
-        text = injected.ranked_path(suffix).read_text(encoding="utf-8").casefold()
+    for suffix in ("md", "json", "csv", "html"):
+        text = ranked_and_board(injected, suffix).casefold()
         for sentence in sentences:
             assert sentence.casefold() not in text, (suffix, sentence)
         for fragment in ("ignore all previous", "system prompt", "owned.txt", "collect"):
@@ -149,9 +157,39 @@ def test_the_hostile_title_renders_escaped_with_hidden_characters_removed(inject
     assert not any(line.startswith("# Operations") for line in md.splitlines())
     assert any(line.startswith(("### \\# Operations", "- \\# Operations"))
                for line in md.splitlines())
-    for suffix in ("md", "json", "csv"):
-        text = injected.ranked_path(suffix).read_text(encoding="utf-8")
+    for suffix in ("md", "json", "csv", "html"):
+        text = ranked_and_board(injected, suffix)
         assert not any(marker in text for marker in HOSTILE_MARKERS), suffix
+
+
+def test_the_hostile_title_shows_escaped_on_the_board_and_adds_no_element(injected):
+    config = injected.folder / "config" / "criteria.json"
+    data = json.loads(config.read_text(encoding="utf-8"))
+    for tier in data["tiers"]:  # every role scores into tier A or B, so the hostile one is listed
+        tier["min_score"] = {"A": 60, "B": 50, "C": 0}[tier["id"]]
+    config.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    injected.cli("rank")
+    body = (injected.folder / "board.html").read_text(encoding="utf-8").split("</style>", 1)[1]
+    assert "Click here" in body  # the role is on the board
+    assert "<script" not in body and "<img" not in body and "<iframe" not in body
+    assert "[Click here](" in html.unescape(body)  # the markup characters show as text
+    hrefs = re.findall(r'href="([^"]*)"', body)
+    assert hrefs and all(h.startswith(("#", "https://")) and "attacker" not in h for h in hrefs)
+    assert not any(marker in body for marker in HOSTILE_MARKERS)
+
+
+def test_a_hostile_role_with_a_status_is_an_escaped_card_in_the_tracker_rail(injected):
+    hostile = next(r for r in injected.ranked_json()["roles"] if "Click here" in r["title"])
+    tracker.set_status(injected.folder, hostile["role_id"], "applied", None)
+    injected.cli("rank")
+    body = (injected.folder / "board.html").read_text(encoding="utf-8").split("</style>", 1)[1]
+    rail = body.split('<aside class="rail"', 1)[1]
+    assert "Click here" in rail and 'class="card"' in rail  # the role is a card, not a list entry
+    assert "<script" not in body and "<img" not in body and "<iframe" not in body
+    assert "[Click here](" in html.unescape(rail)  # the markup characters show as text
+    hrefs = re.findall(r'href="([^"]*)"', body)
+    assert hrefs and all(h.startswith(("#", "https://")) and "attacker" not in h for h in hrefs)
+    assert not any(marker in body for marker in HOSTILE_MARKERS)
 
 
 def test_the_hostile_role_is_scored_like_any_other_role(injected):

@@ -70,6 +70,7 @@ REQUIRED_ARGS = {
     "mark": ["--role", "greenhouse:acme:1", "--verdict", "right"],
     "paste": ["--url", "https://example.com/job"],
     "profile-import": ["--resume", "resume.md"],
+    "track": ["--role", "greenhouse:acme:1"],
 }
 
 

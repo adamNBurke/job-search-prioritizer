@@ -15,13 +15,14 @@ adjacency, empty, ordering, precision) each have a named test; there is a determ
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
 
 import pytest
-from helpers import LIST_FIXTURE, TRACER, board, facts_for, run_cli
+from helpers import LIST_FIXTURE, PERSONA_NAMES, TRACER, board, facts_for, run_cli
 
 from jobsearch import criteria, criteria_build, directory, families, output, scoring
 from jobsearch.roles_store import RankInput, RoleFacts
@@ -655,7 +656,7 @@ def cap_config(cap: bool | None = True, years: int | None = 9) -> dict:
 
 
 GITLAB = "Principal Technical Program Manager"
-TITLE_CLAUSE = "the title reads as lead level and you are aiming for manager"
+TITLE_CLAUSE = "the title reads as lead level, not the one you are aiming for"
 
 
 def test_a_title_one_or_more_steps_off_the_target_holds_the_role_at_tier_b():
@@ -678,7 +679,7 @@ def test_a_years_ask_above_your_years_plus_two_holds_the_role_even_with_no_level
                       description_text="Build robots. 12 years of experience required.")
     scored = score(facts, cap_config(years=9))
     assert scored.tier_cap == "B"
-    assert scored.cap_reasons == ["the description asks for 12 years and you have 9"]
+    assert scored.cap_reasons == ["the description asks for 12 years, more than you have"]
 
 
 def test_a_years_ask_that_says_our_after_the_years_holds_the_role():
@@ -687,7 +688,7 @@ def test_a_years_ask_that_says_our_after_the_years_holds_the_role():
                                        "10+ years of experience building our platform")
     scored = score(facts, cap_config(years=5))
     assert scored.tier_cap == "B"
-    assert scored.cap_reasons == ["the description asks for 10 years and you have 5"]
+    assert scored.cap_reasons == ["the description asks for 10 years, more than you have"]
 
 
 def test_a_years_ask_inside_the_plus_two_tolerance_is_not_capped():
@@ -714,7 +715,7 @@ def test_both_clauses_join_in_one_cap_reason_title_first():
     facts = facts_for(title=GITLAB,
                       description_text="Build robots. 12 years of experience required.")
     scored = score(facts, cap_config(years=9))
-    both = f"{TITLE_CLAUSE}; the description asks for 12 years and you have 9"
+    both = f"{TITLE_CLAUSE}; the description asks for 12 years, more than you have"
     assert detail(scored, "level").cap_reason == both
     assert scored.cap_reasons == [both]
 
@@ -722,7 +723,7 @@ def test_both_clauses_join_in_one_cap_reason_title_first():
 def test_a_years_only_config_caps_on_years_alone():
     config = base_criteria(capped_level(target=None, years=9), skills([term("robots")], weight=50))
     facts = facts_for(title=GITLAB, description_text="Build robots. 12 years of experience.")
-    assert score(facts, config).cap_reasons == ["the description asks for 12 years and you have 9"]
+    assert score(facts, config).cap_reasons == ["the description asks for 12 years, more than you have"]
 
 
 def test_a_level_gap_carries_no_cap():
@@ -1082,6 +1083,52 @@ def test_age_rules_off_or_missing_mean_no_cap_and_no_reject(cap, reject, capped,
     assert (scored.rejected is not None) is rejected
     if not rejected:
         assert (scored.tier_cap == "B") is capped
+
+
+def first_seen_days_ago(facts: RoleFacts, days: int, repost_of: str | None) -> RoleFacts:
+    first = date.fromordinal(TODAY.toordinal() - days).isoformat()
+    return dataclasses.replace(facts, first_seen=first, repost_of=repost_of)
+
+
+def test_a_repost_first_seen_sixty_one_days_ago_is_held_from_that_date():
+    config = age_pair()
+    repost = first_seen_days_ago(posted_days_ago(5), 61, "earlier-role")
+    scored = score(repost, config)
+    assert scored.tier_cap == "B"
+    assert scored.cap_reasons == ["it was first seen 61 days ago"]
+    # The points still come from the posted age, so the score is the fresh posting's own.
+    assert detail(scored, "freshness").points == 3
+    assert scored.score == score(posted_days_ago(5), config).score
+
+
+def test_a_repost_first_seen_sixty_days_ago_is_not_held():
+    scored = score(first_seen_days_ago(posted_days_ago(5), 60, "earlier-role"), age_pair())
+    assert scored.tier_cap is None and scored.cap_reasons == []
+
+
+def test_a_role_that_is_not_a_repost_is_held_by_its_posted_date_only():
+    scored = score(first_seen_days_ago(posted_days_ago(30), 90, None), age_pair())
+    assert scored.tier_cap is None and scored.cap_reasons == []
+
+
+def test_a_repost_posted_long_ago_is_still_rejected_and_one_first_seen_long_ago_is_only_held():
+    config = age_pair()
+    old_post = score(first_seen_days_ago(posted_days_ago(200), 200, "earlier-role"), config)
+    assert old_post.rejected is not None and old_post.rejected.filter_id == "posting_age"
+    old_match = score(first_seen_days_ago(posted_days_ago(5), 200, "earlier-role"), config)
+    assert old_match.rejected is None
+    assert old_match.cap_reasons == ["it was first seen 200 days ago"]
+
+
+def test_a_repost_posted_longer_ago_than_first_seen_keeps_the_posted_clause():
+    scored = score(first_seen_days_ago(posted_days_ago(70), 65, "earlier-role"), age_pair())
+    assert scored.cap_reasons == ["it was posted 70 days ago"]
+
+
+def test_a_repost_with_no_posted_date_has_a_gap_and_no_hold():
+    scored = score(first_seen_days_ago(facts_for(posted=None), 90, "earlier-role"), age_pair())
+    assert detail(scored, "freshness").gap is True
+    assert scored.tier_cap is None and scored.cap_reasons == []
 
 
 def test_the_freshness_bands_are_unchanged_by_the_age_rules():
@@ -1943,8 +1990,7 @@ def test_every_ranked_block_has_the_seven_labeled_lines_in_one_order(scan_env):
         for label in ("Where and how", "Skills", "Level", "Company"):
             assert by_label[label] == "not one of your criteria"
     texts = [dict(line.split(": ", 1) for line in lines) for lines in blocks]
-    assert [t["Posted"] for t in texts] == ["Posted 119 days ago.", "not stated",
-                                            "Posted 18 days ago."]
+    assert [t["Posted"] for t in texts] == ["119 days ago.", "not stated", "18 days ago."]
     assert [t["Pay"] for t in texts] == ["Top of the stated range is 180,000 USD.",
                                          "Top of the stated range is 95,000 USD.", "not stated"]
     assert "Gaps:" not in markdown and "Could not check" not in markdown
@@ -2037,7 +2083,7 @@ def test_why_it_fits_falls_back_to_the_matched_family_when_no_criterion_feeds_it
                              comp_interval="year"), config)
     assert scored.family_label == "Any role"
     assert scored.reason_lines[0] == (
-        "Why it fits", 'Title matches your "Any role" family. Industry mentions "logistics".')
+        "Why it fits", 'Title matches "Any role". Industry mentions "logistics".')
     # A role with no matched family and no bonus has nothing to say there.
     assert scoring._reason_lines(base_criteria(PAY), [], [], [], None)[0] == (
         "Why it fits", "not one of your criteria")
@@ -2062,7 +2108,7 @@ def test_a_region_filter_gap_goes_into_the_where_and_how_slot():
     scored = score(facts_for(work_mode="remote", locations=["Remote"]), config)
     assert scored.gaps == ["Region"]
     assert lines_of(scored)["Where and how"] == (
-        "Remote, which fits what you want. Region: not stated.")
+        "Remote. Region: not stated.")
     assert "Also not stated" not in lines_of(scored)
 
 
@@ -2101,7 +2147,7 @@ def test_an_all_gap_role_reads_not_stated_in_every_fed_slot():
     assert (scored.score, scored.coverage, scored.provisional) == (0, 0, True)
     fed = lines_of(scored)
     assert [fed[lab] for lab in ("Pay", "Skills", "Level", "Posted")] == ["not stated"] * 4
-    assert fed["Why it fits"] == 'Title matches your "Any role" family.'
+    assert fed["Why it fits"] == 'Title matches "Any role".'
     assert "Nothing about this role could be checked" not in scored.reason_text
 
 
@@ -2124,3 +2170,152 @@ def test_hostile_reason_text_stays_literal_in_a_labeled_line(tmp_path):
     assert line == ("Why it fits: \\# Heading \\[click\\]\\(https://evil.example\\) "
                     "\\<b\\>bold\\</b\\> \\*x\\* \\|a\\|")
     assert "\n[click]" not in markdown and "<b>" not in markdown
+
+
+# reworded reason lines: old title templates and the Posted line ----------------------------
+
+OLD_TITLE_TEMPLATES = [
+    ('Title matches "{family}", your first choice.', 'Title matches "Any role".'),
+    ('Title matches your "{family}" family.', 'Title matches "Any role".'),
+    ('Title matches your target title "{family}".', 'Title matches "Any role".'),
+    ('Title matches your "{family}" family, which few sampled postings tied to your skills.',
+     'Title matches "Any role", which few sampled postings tied to your skills.'),
+]
+
+
+@pytest.mark.parametrize("old, new", OLD_TITLE_TEMPLATES)
+def test_a_stored_old_title_template_prints_its_new_form(old, new):
+    config = base_criteria(dict(TITLE_FIT, reasons={"3": old}))
+    scored = score(facts_for(), config)
+    assert lines_of(scored)["Why it fits"] == new
+    # The user's file is read, never rewritten.
+    assert config["criteria"][0]["reasons"]["3"] == old
+
+
+@pytest.mark.parametrize("old, _new", OLD_TITLE_TEMPLATES)
+def test_an_edited_title_template_prints_as_written(old, _new):
+    edited = old.replace("Title", "The title", 1)
+    scored = score(facts_for(), base_criteria(dict(TITLE_FIT, reasons={"3": edited})))
+    assert lines_of(scored)["Why it fits"] == edited.replace("{family}", "Any role")
+
+
+def test_a_discovery_title_template_is_left_alone():
+    text = 'Title matches "{family}", a family title discovery found.'
+    scored = score(facts_for(), base_criteria(dict(TITLE_FIT, reasons={"3": text})))
+    assert lines_of(scored)["Why it fits"] == 'Title matches "Any role", a family title ' \
+                                              "discovery found."
+
+
+@pytest.mark.parametrize("posted, text", [
+    ("2026-11-17T00:00:00Z", "Today."),
+    ("2026-11-16T00:00:00Z", "1 day ago."),
+    ("2026-10-30T00:00:00Z", "18 days ago."),
+])
+def test_the_posted_line_is_the_age_alone(posted, text):
+    fresh = {"id": "freshness", "label": "Posting age", "weight": 25, "evaluator": "age_bands",
+             "params": {"bands": [[30, 3]], "else": 0}}
+    scored = score(facts_for(posted=posted), base_criteria(fresh))
+    assert lines_of(scored)["Posted"] == text
+
+
+# reworded reason lines: Where and how, Level, Company and the Held clauses ------------------
+
+def one_line(criterion: dict, facts: RoleFacts, label: str) -> str:
+    return lines_of(score(facts, base_criteria(criterion)))[label]
+
+
+@pytest.mark.parametrize("modes, places, work_mode, locations, text", [
+    (("remote",), (), "remote", [], "Remote."),
+    (("hybrid",), (), "hybrid", [], "Hybrid."),
+    (("hybrid",), ("Austin, TX",), "hybrid", ["Austin, TX"], "Hybrid in Austin, TX."),
+    (("hybrid",), ("Austin, TX",), "hybrid", ["Denver, CO"],
+     "Hybrid, but not in a place you listed."),
+    (("remote",), (), "onsite", ["Austin, TX"], "On-site, which you did not choose."),
+    (("remote", "hybrid"), ("Austin, TX",), "unknown", ["Austin, TX"],
+     "The posting does not say if it is remote, but it is in Austin, TX."),
+    (("remote", "hybrid"), ("Austin, TX",), "unknown", ["Denver, CO"],
+     "The posting does not say if it is remote, and it is not in a place you listed."),
+])
+def test_where_and_how_restates_nothing_the_reader_asked_for(
+        modes, places, work_mode, locations, text):
+    facts = facts_for(work_mode=work_mode, locations=locations)
+    assert one_line(where(modes, places), facts, "Where and how") == text
+
+
+@pytest.mark.parametrize("title, description, text", [
+    ("Operations Manager", "Build robots.", "Title reads as manager level."),
+    (GITLAB, "Build robots.", "Title reads as lead level, not the one you are aiming for."),
+    ("Operations Manager", "Build robots. 12 years of experience required.",
+     "Title reads as manager level. The description asks for 12 years, more than you have."),
+    (GITLAB, "Build robots. 12 years of experience required.",
+     "Title reads as lead level, not the one you are aiming for. "
+     "The description asks for 12 years, more than you have."),
+])
+def test_level_with_a_target_says_where_the_title_falls_short_in_few_words(
+        title, description, text):
+    facts = facts_for(title=title, description_text=description)
+    assert one_line(capped_level(), facts, "Level") == text
+
+
+@pytest.mark.parametrize("asked, text", [
+    (8, "The description asks for 8 years of experience."),
+    (9, "The description asks for 9 years of experience."),
+    (10, "The description asks for 10 years of experience, more than you have."),
+    (12, "The description asks for 12 years of experience, more than you have."),
+])
+def test_level_with_years_only_says_more_than_you_have_only_when_it_is(asked, text):
+    facts = facts_for(description_text=f"Build robots. {asked} years of experience required.")
+    assert one_line(capped_level(target=None, years=9), facts, "Level") == text
+
+
+def test_the_held_clauses_say_what_fell_short_without_restating_the_wants():
+    both = ("the title reads as lead level, not the one you are aiming for; "
+            "the description asks for 12 years, more than you have")
+    facts = facts_for(title=GITLAB, description_text="Build robots. 12 years of experience.")
+    scored = score(facts, cap_config(years=9))
+    assert scored.cap_reasons == [both]
+    assert detail(scored, "level").cap_reason == both
+
+
+@pytest.mark.parametrize("criterion, facts, text", [
+    ({"id": "size", "label": "Company size you prefer", "weight": 10, "evaluator": "enum_scale",
+      "params": {"values": {"51-200": 3}}}, facts_for(size="51-200"), "Size is 51-200."),
+    ({"id": "stage", "label": "Company stage you prefer", "weight": 10,
+      "evaluator": "enum_scale", "field": "company_stage", "params": {"values": {"growth": 3}}},
+     facts_for(stage="growth"), "Stage is growth."),
+    ({"id": "name", "label": "Names you like", "weight": 10, "evaluator": "term_scale",
+      "field": "company", "params": {"terms": {"robotics": 3}}}, facts_for(),
+     'Mentions "robotics".'),
+    ({"id": "name", "label": "Names you like", "weight": 10, "evaluator": "term_scale",
+      "field": "company", "params": {"terms": {"zebra": 3}}}, facts_for(),
+     "Mentions none of the terms you listed."),
+    (INDUSTRY, facts_for(industry="logistics"), 'Industry mentions "logistics".'),
+    (INDUSTRY, facts_for(industry="farming"),
+     "Industry mentions none of the terms you listed."),
+])
+def test_a_company_line_drops_a_leading_company_and_keeps_any_other_word(
+        criterion, facts, text):
+    assert one_line(criterion, facts, "Company") == text
+
+
+# a fresh ranked file of every persona holds no restated want and no repeated label ------------
+
+OLD_FORMS = ("which fits what you want", "fits what you want.", "; you are aiming for",
+             "and you are aiming for", ", your first choice", 'your "', "Posted: Posted",
+             "Company: Company")
+
+
+@pytest.mark.parametrize("persona", PERSONA_NAMES)
+def test_no_ranked_reason_line_restates_a_want_or_repeats_its_label(
+        tmp_path, monkeypatch, capsys, persona):
+    from test_stranger_pipeline import stage
+    env = stage(tmp_path, monkeypatch, capsys, persona)
+    env.rank_from_answers()
+    roles = [r for r in env.ranked_json()["roles"] if r.get("reason_lines")]
+    assert roles
+    for role in roles:
+        lines = [f"{label}: {text}" for label, text in role["reason_lines"]]
+        for old in OLD_FORMS:
+            assert not [ln for ln in lines if old in ln], (role["role_id"], old, lines)
+        sentences = [s for _, text in role["reason_lines"] for s in text.split(". ")]
+        assert len(sentences) == len(set(sentences)), (role["role_id"], lines)

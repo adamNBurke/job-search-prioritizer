@@ -15,6 +15,8 @@ Every fact also carries function_verdict: the one-line reason from a reject entr
 roles/function-verdicts.json, read through verdicts.load_verdicts, or None. It is an input like
 the scan, so rank, criteria-test and function-review all apply the same verdicts, and
 filters.apply_filters turns it into a counted rejection. It can only hide a role.
+previous_scan_date(folder, scan_date) names the scan before the latest one, or None on a first
+scan, so output.new_roles can say which roles are new since then.
 Guardrails: every file is read as UTF-8 through fsio and every Posting through Posting.from_dict,
 so a hand-edited or truncated line stops with a plain message instead of scoring garbage. A
 damaged verdict file stops with a message naming function-review and hides no role. A
@@ -49,6 +51,7 @@ class RoleRecord:
     status: str
     closed_on: str | None = None
     duplicates: list[str] = field(default_factory=list)
+    repost_of: str | None = None  # the earlier role this one is a repost of; older lines have none
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class RoleFacts:
     first_seen: str
     last_seen: str
     function_verdict: str | None = None  # the reject reason from roles/function-verdicts.json
+    repost_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,7 +98,7 @@ def _read_lines(path: Path, what: str) -> list[dict]:
             continue
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise UserError(f"The {what} file has a damaged line ({number}).") from None
         if not isinstance(record, dict):
             raise UserError(f"The {what} file has a damaged line ({number}).")
@@ -129,6 +133,17 @@ def latest_scan_dir(folder: Path) -> Path | None:
         key=lambda p: p.name,
     )
     return candidates[-1] if candidates else None
+
+
+def previous_scan_date(folder: Path, scan_date: str) -> str | None:
+    """The date of the scan before `scan_date` (the greatest earlier scan folder holding a
+    scan-meta.json), or None on a first scan. A second scan on the same date has the same date."""
+    scans = folder / paths.LAYOUT["scans"]
+    if not scans.is_dir():
+        return None
+    earlier = [p.name for p in scans.iterdir()
+               if p.is_dir() and p.name < scan_date and (p / "scan-meta.json").is_file()]
+    return max(earlier, default=None)
 
 
 def _count(totals: object, key: str) -> int:
@@ -182,6 +197,7 @@ def load_rankable(folder: Path) -> RankInput:
             first_seen=known.first_seen if known else first_seen,
             last_seen=known.last_seen if known else last_seen,
             function_verdict=rejected_by_reading.get(posting.role_id),
+            repost_of=known.repost_of if known else None,
         ))
 
     postings_file = scan_dir / "postings.jsonl"

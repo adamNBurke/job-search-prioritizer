@@ -331,16 +331,12 @@ def _criterion(criterion_id: str, answers: dict, weight: int) -> dict:
     base = {"id": criterion_id, "weight": weight}
     if criterion_id == "title_fit":
         named = first_choice_key(answers.get("first_choice_title")) is not None
-        if named:
-            top = 'Title matches "{family}", your first choice.'
-            other = 'Title matches your "{family}" family.'
-        else:
-            top = 'Title matches your target title "{family}".'
-            other = 'Title matches "{family}", a family title discovery found.'
+        top = 'Title matches "{family}".'
+        other = top if named else 'Title matches "{family}", a family title discovery found.'
         return {**base, "label": "Title and scope match", "evaluator": "title_ladder",
                 "reasons": {"3": top, "2": other,
-                            "1": 'Title matches your "{family}" family, which few sampled '
-                                  "postings tied to your skills.",
+                            "1": 'Title matches "{family}", which few sampled postings tied to your '
+                                  "skills.",
                             "0": "Title is outside every family you approved."}}
     if criterion_id == "skills":
         skills = sorted(answers["skills"], key=lambda s: (s["term"].casefold(), s["term"]))

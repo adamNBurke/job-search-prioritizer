@@ -49,7 +49,7 @@ NON_ASCII_ROOT = "Plugin Dir caf" + chr(0xE9) + " " + chr(0x65E5) + chr(0x672C)
 NON_ASCII_DATA = "data " + chr(0xE9) + " " + chr(0x65E5) + chr(0x672C)
 
 # Skills run in this order. A name whose skills/<name>/SKILL.md does not exist yet is skipped.
-SKILL_RUN_ORDER = ("status", "start", "scan", "review", "letter", "feedback")
+SKILL_RUN_ORDER = ("status", "start", "scan", "review", "track", "letter", "feedback")
 FIXTURES_DIR = ROOT / "tests" / "fixtures"
 SHELL_FIXTURES = FIXTURES_DIR / "shells"
 TOKENS_FILE = SHELL_FIXTURES / "tokens.json"
@@ -323,7 +323,8 @@ def test_every_skill_line_runs_in_a_real_shell(shell: str, root_name: str, tmp_p
     data_folder = tmp_path / NON_ASCII_DATA / "jsp"
     tokens = _load_tokens(data_folder)
     # conftest already pointed the home at a temp folder and pinned uv's real folders
-    env = {**os.environ, "UV_NO_PROGRESS": "1", "NO_COLOR": "1"}
+    # CI is set so the board line, like a user's CI run, prints the path and opens no browser.
+    env = {**os.environ, "UV_NO_PROGRESS": "1", "NO_COLOR": "1", "CI": "1"}
     suffix = "sh" if shell == "bash" else "ps1"
 
     def run(name: str, line: str) -> dict:

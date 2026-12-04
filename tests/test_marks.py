@@ -259,3 +259,16 @@ def test_a_crlf_marks_file_and_a_bom_are_read(folder):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"\xef\xbb\xbf" + line.encode() + b"\r\n" + line.encode() + b"\r\n")
     assert len(marks.scan_marks(folder)[0]) == 2
+
+
+def test_a_newest_ranked_file_nested_too_deep_is_refused_as_damaged(folder):
+    (folder / "ranked" / "ranked-2026-11-18.json").write_text("[" * 200_000, encoding="utf-8")
+    with pytest.raises(UserError, match="The latest ranked file is damaged. Run rank again."):
+        marks.load_ranked_role(folder, ROLE_A)
+
+
+def test_a_role_with_a_score_too_big_to_be_a_number_is_refused_as_damaged(folder):
+    write_ranked(folder, "2026-11-18", [{"role_id": ROLE_A, "tier": "A", "score": float("inf")}])
+    with pytest.raises(UserError, match="The latest ranked file is damaged. Run rank again."):
+        marks.add_mark(folder, ROLE_A, "right", None)
+    assert not (folder / "feedback" / "marks.jsonl").exists()

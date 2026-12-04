@@ -1,10 +1,10 @@
 """Shared fixtures. No test may touch DNS, the real home folder or a pacing wait.
 
-Name lookups are stubbed and fetch pacing is zeroed for the whole suite. Every test gets a temp
-home, so nothing reads or writes the developer's real folders. The uv folders are pinned to
-their real locations because the real-shell test runs uv in a subprocess that inherits this
-environment: without the pin uv would look for its cache and managed Pythons under the temp
-home and download them again. The scan_env fixture builds the one-board scan world the scan tests
+Name lookups are stubbed, fetch pacing is zeroed and webbrowser.open fails the test for the whole
+suite. Every test gets a temp home, so nothing reads or writes the developer's real folders. The uv
+folders are pinned to their real locations because the real-shell test runs uv in a subprocess
+that inherits this environment: without the pin uv would look for its cache and managed Pythons
+under the temp home and download them again. The scan_env fixture builds the one-board scan world the scan tests
 share, and folder builds a bare initialized data folder (see tests/helpers.py).
 """
 
@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import types
+import webbrowser
 
 import pytest
 from helpers import LIST_FIXTURE, TODAY, TRACER, Transport, board, write_directory
@@ -53,6 +54,17 @@ def _no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     Tests that care about the answer pass their own `resolver` to fetch.fetch.
     """
     monkeypatch.setattr(fetch, "_system_resolve", lambda host: [PUBLIC_ADDRESS])
+
+
+@pytest.fixture(autouse=True)
+def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test opens a browser. tests/test_board_command.py swaps in a recorder per test.
+
+    pytest.fail raises a BaseException, so cli.main's catch-all cannot turn it into a Result.
+    """
+    def refuse(*args, **kwargs):
+        pytest.fail("a test tried to open a browser")
+    monkeypatch.setattr(webbrowser, "open", refuse)
 
 
 @pytest.fixture(autouse=True)

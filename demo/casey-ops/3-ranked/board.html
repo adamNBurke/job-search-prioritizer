@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>Results board</title>
+<style>
+/* The results board's one stylesheet, inlined by board.py into the page's single style element.
+   System fonts only, no image, no import and no network asset. Colors are light-dark() pairs, so
+   the theme choice and the system setting switch every one of them. Two script-free mechanisms
+   carry the page: the :target detail pane, and a checked radio or box read through :has() for the
+   tier choice and the theme choice. Guardrail: no ancestor of .detail may set transform, filter,
+   contain, container-type, perspective, backdrop-filter, will-change, content-visibility,
+   translate, rotate or scale, or the pane is placed against that ancestor and not the window.
+   Hover lifts go on .row. No block of running text carries a line-length cap: the column sets
+   the line length. */
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --bg: light-dark(#f2ede6, #171210);
+  --surface: light-dark(#ffffff, #272321);
+  --special: light-dark(#faf7f2, #1e1815);
+  --fg: light-dark(#171210, #f2ede6);
+  --muted: light-dark(#6e665e, #b0a89f);
+  --line: light-dark(#ded9d3, #3a3430);
+  --gold: #c4912a;
+  --accent: light-dark(#171210, #caaa72); /* the accent that may carry text, a focus ring or a selection */
+  --on-accent: light-dark(#f2ede6, #171210);
+  --shade: light-dark(rgba(23, 18, 16, 0.15), rgba(0, 0, 0, 0.55));
+  --lift: 0 1px 2px var(--shade), 0 24px 48px -12px var(--shade);
+  --pane: clamp(380px, 31vw, var(--pane-max));
+  --pane-max: 452px;
+  --pad: 32px;
+  --inset: 12px;
+}
+/* Theme choice: one checkbox that means "the other theme than the system's". The page starts on the system's. */
+:root:has(#theme-other:checked) { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:has(#theme-other:checked) { color-scheme: light; } }
+
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scrollbar-color: var(--line) transparent; accent-color: var(--accent); }
+body { margin: 0; background-color: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ol, dl, dd { margin: 0; padding: 0; font: inherit; }
+ol { list-style: none; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+code { font: inherit; }
+::selection { background: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.row, .detail, .card, .lane-note, .foot .closed { overflow-wrap: anywhere; }
+
+/* Top bar: title and scan line, the tier choice, the theme choice. A 1px gold rule runs along its bottom edge. */
+.top, main { padding-inline: var(--pad); }
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 22px; align-items: center; padding-block: 22px 17px; background: linear-gradient(90deg, transparent, var(--gold), transparent) left bottom / 100% 1px no-repeat; }
+h1 { font: 600 23px/1.2 var(--serif); letter-spacing: -0.01em; }
+.scan { color: var(--muted); font-size: 13px; }
+.tiers { display: flex; gap: 20px; font-size: 14px; color: var(--muted); }
+.tiers input, .theme input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.tiers label { padding: 4px 0; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; transition: color 0.15s, border-color 0.15s; }
+.tiers label:hover { color: var(--fg); }
+.tiers input:checked + label { color: var(--fg); border-bottom-color: var(--gold); }
+.tiers input:focus-visible + label, .theme input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tiers .n { margin-left: 3px; font-size: 12.5px; color: var(--muted); }
+.fresh::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; background: var(--gold); rotate: 45deg; vertical-align: 1px; }
+.theme { display: flex; align-items: center; gap: 2px; color: var(--muted); }
+.theme label { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; transition: color 0.15s, background-color 0.15s; }
+.theme label:hover { color: var(--fg); }
+.theme svg { grid-area: 1 / 1; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+/* Both icons sit in one cell and follow light-dark(), so the icon always shows the theme in use: a sun on the light page, a moon on the dark one. */
+.theme .sun { stroke: light-dark(currentColor, transparent); }
+.theme .moon { stroke: light-dark(transparent, currentColor); }
+/* Tier choice: one tier shows at a time. Without :has() both show, each in its own panel. */
+body:has(#tier-a:checked) .sec:not(.sec-a), body:has(#tier-b:checked) .sec:not(.sec-b) { display: none; }
+
+/* Tier panels: every tier is the one tinted panel, one form for all. */
+main { padding-block: 26px 64px; }
+.sec { margin: 0 -18px 34px; padding: 20px 18px 8px; border-radius: 8px; background: var(--special); }
+.group { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font: 600 21px/1.2 var(--serif); font-variant-caps: all-small-caps; letter-spacing: 0.09em; }
+.group::after, .lane > h3::after { content: ""; order: 1; flex: 1; border-bottom: 1px dotted var(--muted); }
+.count { order: 2; font: 400 13.5px/1.2 var(--font); font-variant-caps: normal; letter-spacing: 0; color: var(--muted); }
+.empty { padding: 12px 0 13px; font-size: 14px; color: var(--muted); }
+.new { font: 600 14px/1.2 var(--serif); font-variant-caps: all-small-caps; letter-spacing: 0.09em; white-space: nowrap; }
+.new::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; background: var(--gold); rotate: 45deg; }
+/* A repost takes the place New has and is never new: the same label, with the diamond hollow and in the label's own color. */
+.again::before { background: none; border: 1.5px solid currentColor; }
+
+/* Entry: name, leader, tier line; company and New label; Held line; three glance lines. */
+.entry + .entry { border-top: 1px solid var(--line); }
+.row { position: relative; display: grid; grid-template-columns: fit-content(58%) minmax(24px, 1fr) fit-content(40%); column-gap: 10px; align-items: baseline; margin-inline: -12px; padding: 12px 11px 13px; border: 1px solid transparent; border-radius: 8px; transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; }
+/* The leader sits on the first line's baseline, so it still joins the name to the tier when either one wraps. */
+.row::before, .lines div:has(.pts)::before { content: ""; align-self: baseline; position: relative; top: -0.14em; border-bottom: 1px dotted var(--muted); }
+.row::before { grid-area: 1 / 2; }
+.row .title { grid-area: 1 / 1; font: 600 17.5px/1.3 var(--serif); }
+.row .title a { text-decoration: none; }
+.row .title a::after { content: ""; position: absolute; inset: 0; } /* the whole row is the click target */
+.row .tier { grid-area: 1 / 3; font-size: 13px; color: var(--muted); text-align: right; }
+.row .company { grid-area: 2 / 1 / 3 / 3; font-size: 14px; color: var(--muted); }
+.row .new { grid-area: 2 / 3; justify-self: end; }
+.row .held, .glance { grid-column: 1 / -1; }
+.held { margin-top: 5px; font: italic 400 14px/1.5 var(--font); } /* a note: sans like the lines around it, italic so it reads as a note */
+.glance { margin-top: 7px; }
+.glance div { display: grid; grid-template-columns: 126px minmax(0, 1fr); column-gap: 12px; font-size: 14px; }
+dt { font-variant-caps: all-small-caps; letter-spacing: 0.06em; color: var(--muted); white-space: nowrap; }
+.row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+
+/* Detail: a fixed box nested in its own entry, hidden until its id is the URL fragment. A fixed box is
+   always in view, so following the link does not scroll the page. */
+.detail { display: none; position: fixed; inset: 0; z-index: 2; overflow: auto; overscroll-behavior: contain; padding: 28px 28px 36px; background: var(--surface); }
+.detail:target { display: block; }
+.d-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline; margin-bottom: 18px; }
+.d-head .title, .d-head .company, .d-head .held { grid-column: 1 / -1; }
+.d-head .title { font: 600 24px/1.2 var(--serif); letter-spacing: -0.01em; }
+.d-head .company { margin-top: 3px; color: var(--muted); }
+.d-head .company a { text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); transition: color 0.15s; }
+.d-head .company a:hover { color: var(--fg); }
+.d-head .tier { grid-column: 1; font-size: 13.5px; color: var(--muted); }
+.d-head .new { grid-column: 2; grid-row: 3; } /* the New label shares the tier line and never takes a line of its own */
+.d-head .held { margin-top: 8px; }
+.back { margin-bottom: 20px; font-size: 14px; }
+.back a { color: var(--accent); }
+.back a::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 3px 0 2px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; rotate: 45deg; vertical-align: 1px; } /* a drawn arrowhead pointing left, so the link reads as the way back */
+.apply { margin-bottom: 14px; }
+.apply a { display: inline-block; padding: 9px 24px; border-radius: 6px; background: var(--gold); color: #171210; font-size: 14.5px; font-weight: 600; text-decoration: none; transition: filter 0.15s; }
+.apply a:hover { filter: brightness(1.08); }
+.apply.none, .status { color: var(--muted); font-size: 13.5px; }
+.status { margin-bottom: 8px; }
+.status .st, .status .lead { color: var(--fg); font-weight: 600; }
+/* Several locations: the line sits under the apply control, which has 14px below it. The count in the list is a phrase of its sentence and wraps with it. */
+.places { margin: -6px 0 10px; color: var(--muted); font-size: 13.5px; }
+.places a { color: var(--fg); }
+.places-n { font-weight: 600; }
+/* Status marks differ by form and not by hue: a ring fills as a role moves along, the last stage takes the gold, and a role that ended is a dash. */
+.st { white-space: nowrap; }
+.st::before { content: ""; display: inline-block; box-sizing: border-box; width: 9px; height: 9px; margin-right: 7px; border: 1.5px solid var(--fg); border-radius: 50%; }
+.st-applied::before { background: var(--fg); }
+.st-interviewing::before { border-color: var(--gold); background: var(--gold); }
+.st-rejected::before { height: 0; border-width: 1.5px 0 0; border-radius: 0; border-color: var(--muted); vertical-align: 3px; }
+/* The detail lines read as an itemized bill: label, leader, points, and the sentence under them. */
+.lines div { display: grid; grid-template-columns: auto minmax(20px, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 10px 0 11px; border-top: 1px solid var(--line); }
+.lines div:first-child { border-top: 0; }
+.lines div:has(.pts)::before { grid-area: 1 / 2; }
+.lines dt { grid-area: 1 / 1; }
+.pts { grid-area: 1 / 3; font-size: 13px; white-space: nowrap; }
+.pts.none { color: var(--muted); }
+.lines dd:not(.pts) { grid-column: 1 / -1; font-size: 14.5px; }
+.lines .sum { border-top-color: var(--fg); }
+.lines .sum dt, .lines .sum .pts { font: 600 16px/1.3 var(--serif); letter-spacing: 0.06em; color: var(--fg); }
+.lines .sum .pts { font-variant-caps: normal; letter-spacing: 0; }
+.lines .sum dd:not(.pts) { font-size: 13px; color: var(--muted); }
+
+/* Help note and foot. */
+.help { margin-bottom: 20px; color: var(--muted); font-size: 13px; }
+.help summary { width: fit-content; cursor: pointer; }
+.help summary:hover, .help code { color: var(--fg); }
+.help p { margin-top: 6px; }
+.help dl { margin-top: 6px; }
+.help dl div { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 12px; margin-top: 3px; }
+.foot { padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+/* Tracker rail: one lane per status, stacked, each with its count and its cards. A card's detail is
+   nested in the rail, so every rule names a direct child or the card's link and a lane's look is not
+   inherited. A card is three lines and close to one height; each line is a row of its own, so a long
+   company name is cut short and never pushes the date down. */
+.rail h2 { display: flex; align-items: baseline; gap: 10px; font: 600 16px/1.2 var(--serif); font-variant-caps: all-small-caps; letter-spacing: 0.09em; }
+.rail-note, .rail-foot, .card-co, .card-meta, .card-when, .lane-note { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.rail-note { margin: 5px 0 20px; }
+.rail h2 + .lane { margin-top: 18px; }
+.lane { margin-bottom: 20px; }
+.lane > h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; font: 600 11px/1.4 var(--font); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.lane > h3 .count { font-size: 12.5px; color: var(--fg); }
+.card + .card { margin-top: 7px; }
+.card > a { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 9px 11px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 1px 2px var(--shade); text-decoration: none; transition: border-color 0.15s, box-shadow 0.15s; }
+.card > a:hover { border-color: color-mix(in srgb, var(--gold) 60%, var(--line)); }
+.card-title { grid-column: 1 / -1; font: 600 14.5px/1.3 var(--serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-line { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.card-line + .card-line { margin-top: 2px; }
+.card-co { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card > a .new { font-size: 13px; }
+/* What changed for the role, and the date: the Held line's italic note form, in the text color. */
+.card-note { grid-column: 1 / -1; margin-top: 2px; font: italic 400 12.5px/1.45 var(--font); }
+.lane-note { margin-top: 8px; }
+.lane-note b { color: var(--fg); font-weight: 600; }
+
+/* The folds: every lane with cards folds. Rejected starts folded and the others start open. A fold holds
+   its heading and nothing else, and the cards come after it. Only the cards' links hide, so a card's detail
+   is never inside a closed fold: a reload that carries a rejected role's id still shows its detail, in every
+   browser, with no rule that opens the fold. The row is 25.4px tall to click, and the negative margin takes
+   the padding back, so every position stays where a 7px margin below (0 while closed) put it. */
+.fold summary { display: flex; align-items: baseline; gap: 8px; margin: -5px 0 2px; padding-block: 5px; cursor: pointer; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold h3 { flex: 1; display: flex; align-items: baseline; gap: 8px; font: 600 11px/1.4 var(--font); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); transition: color 0.15s; }
+.fold h3::after { content: ""; order: 1; flex: 1; border-bottom: 1px dotted var(--muted); }
+.fold h3 .count { font-size: 12.5px; color: var(--fg); }
+.fold summary::after { content: ""; align-self: center; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: -45deg; transition: rotate 0.15s; }
+.fold[open] summary::after { rotate: 45deg; }
+.fold summary:hover h3 { color: var(--fg); }
+.fold:not([open]) summary { margin-bottom: -5px; }
+.fold:not([open]) + .cards > .card { margin: 0; }
+.fold:not([open]) + .cards > .card > a { display: none; }
+
+/* From 720px the rail is fixed on the left and the top bar and the list sit beside it; under 720px it
+   is a block after the list. */
+@media (min-width: 720px) {
+  :root { --rail: 248px; }
+  .top, main { margin-left: var(--rail); }
+  .rail { position: fixed; inset: 0 auto 0 0; width: var(--rail); overflow-y: auto; overscroll-behavior: contain; padding: 25px 16px 60px 20px; border-right: 1px solid var(--line); }
+}
+@media (min-width: 1440px) {
+  :root { --rail: 272px; }
+}
+/* Wide screens: the list on the left, the detail a fixed pane on the right. */
+@media (min-width: 1180px) {
+  .top, main { margin-right: var(--pane); }
+  .detail { inset: var(--inset) var(--inset) var(--inset) auto; width: calc(var(--pane) - 2 * var(--inset)); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--lift); }
+  .back { display: none; }
+  /* The pane follows the tier that shows: its first role, until a role that shows is picked. */
+  body:has(#tier-a:checked):not(:has(:is(.sec-a, .rail) .detail:target)) .sec-a .detail.is-default,
+  body:has(#tier-b:checked):not(:has(:is(.sec-b, .rail) .detail:target)) .sec-b .detail.is-default { display: block; }
+  /* When the tier that shows lists no role, the pane shows the tracker's first card. */
+  body:has(#tier-a:checked):not(:has(.sec-a .entry)):not(:has(:is(.sec-a, .rail) .detail:target)) .rail .detail.is-default,
+  body:has(#tier-b:checked):not(:has(.sec-b .entry)):not(:has(:is(.sec-b, .rail) .detail:target)) .rail .detail.is-default { display: block; }
+  .entry:has(.detail:target) .row, .card:has(.detail:target) > a,
+  body:has(#tier-a:checked):not(:has(:is(.sec-a, .rail) .detail:target)) .sec-a .entry:has(.is-default) .row,
+  body:has(#tier-b:checked):not(:has(:is(.sec-b, .rail) .detail:target)) .sec-b .entry:has(.is-default) .row,
+  body:has(#tier-a:checked):not(:has(.sec-a .entry)):not(:has(:is(.sec-a, .rail) .detail:target)) .rail .card:has(.is-default) > a,
+  body:has(#tier-b:checked):not(:has(.sec-b .entry)):not(:has(:is(.sec-b, .rail) .detail:target)) .rail .card:has(.is-default) > a { border-color: color-mix(in srgb, var(--gold) 60%, var(--line)); background: var(--surface); box-shadow: 0 1px 2px var(--shade), 0 12px 24px -14px var(--shade); }
+}
+/* The rail narrows the list, so under 1600px the tier choice drops under the title and the theme
+   choice keeps the corner. Under 920px a row stacks: the tier line drops under the name and the
+   leader goes. */
+@media (max-width: 1599.98px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; }
+  .tiers { grid-area: 2 / 1 / 3 / 3; }
+  .theme { grid-area: 1 / 2; }
+}
+@media (max-width: 919.98px) {
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .row::before { display: none; }
+  .row .title { grid-area: 1 / 1 / 2 / 3; }
+  .row .company { grid-area: 2 / 1; }
+  .row .new { grid-area: 2 / 2; }
+  .row .tier { grid-area: 3 / 1 / 4 / 3; text-align: left; }
+}
+@media (max-width: 719.98px) {
+  :root { --pad: 22px; }
+  .sec { margin-inline: -12px; padding-inline: 12px; }
+  .glance div, .help dl div { grid-template-columns: minmax(0, 1fr); margin-top: 3px; }
+  .detail { padding: 24px 22px 56px; }
+  .rail { margin-top: 8px; padding: 22px var(--pad) 72px; border-top: 1px solid var(--line); }
+}
+
+/* NARROW VIEW. Under 1180px a picked role's detail is the full-width fixed box above, and these are
+   the rules that keep everything behind it still and out of the keyboard's reach: the top bar, the
+   list and the rail. Three arms are needed, because a card's detail is not inside a tier panel and
+   the rail shows whichever tier is showing. The first two name the tier that shows, because a picked
+   role in the hidden tier is not displayed and must not lock the page's scroll. The third has no
+   tier condition. */
+@media (max-width: 1179.98px) {
+  body:has(#tier-a:checked):has(.sec-a .detail:target),
+  body:has(#tier-b:checked):has(.sec-b .detail:target),
+  body:has(.rail .detail:target) { overflow: hidden; }
+  body:has(#tier-a:checked):has(.sec-a .detail:target) :is(.top, main, .rail),
+  body:has(#tier-b:checked):has(.sec-b .detail:target) :is(.top, main, .rail),
+  body:has(.rail .detail:target) :is(.top, main, .rail) { visibility: hidden; }
+  .detail:target { visibility: visible; }
+}
+
+/* Where :has() is missing the tier choice and the theme choice would do nothing, so they go. */
+@supports not selector(:has(a)) {
+  .tiers, .theme { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none; }
+}
+/* Forced colors: the picked tier is drawn with a border. */
+@media (forced-colors: active) {
+  .tiers input:checked + label { border-bottom-color: Highlight; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div><h1>Results board</h1><p class="scan">Scan of 2026-11-17. 1 new since the scan of 2026-11-16.</p></div><div class="tiers" role="radiogroup" aria-label="Tier"><input type="radio" name="tier" id="tier-a" autocomplete="off" checked><label for="tier-a">Tier A <span class="n">1<span class="vh"> role</span></span><span class="fresh"><span class="vh">, 1 new</span></span></label><input type="radio" name="tier" id="tier-b" autocomplete="off"><label for="tier-b">Tier B <span class="n">0<span class="vh"> roles</span></span></label></div><div class="theme"><input type="checkbox" id="theme-other" autocomplete="off"><label for="theme-other" title="Switch between light and dark"><svg class="sun" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.2v1.8M8 13v1.8M1.2 8H3M13 8h1.8M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M3.2 12.8l1.3-1.3M11.5 4.5l1.3-1.3"/></svg><svg class="moon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M13.2 9.7A5.6 5.6 0 1 1 6.3 2.8a5.2 5.2 0 0 0 6.9 6.9z"/></svg><span class="vh">Switch between light and dark</span></label></div></header>
+<main>
+<section class="sec sec-a" aria-labelledby="h-a"><h2 class="group" id="h-a">Tier A <span class="count">1 role, 1 new</span></h2><ol class="entries"><li class="entry" id="r-a4f531886019"><div class="row"><h3 class="title"><a href="#d-r-a4f531886019">Operations Manager</a></h3><p class="company">Northwind Example</p><p class="tier">Tier A, score 100</p><p class="new">New</p><dl class="glance"><div><dt>Why it fits</dt><dd>Title matches &quot;Operations leadership&quot;.</dd></div><div><dt>Where and how</dt><dd>Remote. <span class="places-n">Posted in 2 locations</span></dd></div><div><dt>Pay</dt><dd>Top of the stated range is 138,000 USD.</dd></div></dl></div><article class="detail is-default" id="d-r-a4f531886019" aria-labelledby="dt-r-a4f531886019"><p class="back"><a href="#closed">Back to the list</a></p><header class="d-head"><h3 class="title" id="dt-r-a4f531886019">Operations Manager</h3><p class="company"><a href="https://boards.greenhouse.io/northwind-example" rel="noopener noreferrer" target="_blank">Northwind Example<span class="vh"> (opens in a new tab)</span></a></p><p class="tier">Tier A, score 100</p><p class="new">New</p></header><p class="apply"><a href="https://job-boards.example.com/northwind-example/jobs/4100001" rel="noopener noreferrer" target="_blank">Apply<span class="vh"> to Operations Manager at Northwind Example (opens in a new tab)</span></a></p><p class="places">Posted in 2 locations: <a href="https://job-boards.example.com/northwind-example/jobs/4100001" rel="noopener noreferrer" target="_blank">Remote - US<span class="vh"> (opens in a new tab)</span></a>; <a href="https://job-boards.example.com/northwind-example/jobs/4100009" rel="noopener noreferrer" target="_blank">Chicago, IL<span class="vh"> (opens in a new tab)</span></a>.</p><p class="status">No status yet. Tell Claude when you save it or apply.</p><dl class="lines"><div><dt>Why it fits</dt><dd class="pts none">not scored</dd><dd>Title matches &quot;Operations leadership&quot;.</dd></div><div><dt>Where and how</dt><dd class="pts">30 of 30</dd><dd>Remote.</dd></div><div><dt>Pay</dt><dd class="pts">30 of 30</dd><dd>Top of the stated range is 138,000 USD.</dd></div><div><dt>Skills</dt><dd class="pts">30 of 30</dd><dd>5 of your 5 key skills appear in the description (budgeting, Excel, process improvement, Six Sigma, vendor management).</dd></div><div><dt>Level</dt><dd class="pts">3 of 3</dd><dd>Title reads as manager level.</dd></div><div><dt>Posted</dt><dd class="pts">7 of 7</dd><dd>7 days ago.</dd></div><div><dt>Company</dt><dd class="pts none">not scored</dd><dd>not one of your criteria</dd></div><div class="sum"><dt>Score</dt><dd class="pts">100 of 100</dd><dd>The points above add up to it. A line that was not scored is left out of the 100.</dd></div><div><dt>Last seen open</dt><dd>2026-11-17</dd></div></dl></article></li></ol></section><section class="sec sec-b" aria-labelledby="h-b"><h2 class="group" id="h-b">Tier B <span class="count">0 roles</span></h2><p class="empty">Every tier B role in this scan has a status and is in the tracker.</p></section>
+<details class="help"><summary>How this board works</summary><p>This board is a picture of your last scan. Nothing on it can be changed here.</p><p>Click a role to see why it ranks where it does and what each line added to its score. The company's name opens its job board when the role has one, and Apply opens the posting.</p><p>To scan again, run <code>/job-search-prioritizer:scan</code> in Claude Code, and the board is rebuilt. To open it again without a scan, ask Claude to open your board.</p><p>To set a status, tell Claude, for example "I applied to the Operations Manager role at Acme". To take one off, tell Claude to clear it.</p><dl><div><dt>Saved</dt><dd>You plan to apply and have not yet.</dd></div><div><dt>Applied</dt><dd>You submitted the application.</dd></div><div><dt>Interviewing</dt><dd>The company answered and you are talking with them.</dd></div><div><dt>Rejected</dt><dd>The company said no, or went quiet for long enough that you count it as a no.</dd></div><div><dt>Archived</dt><dd>Out of your search for any other reason: you decided against it, you withdrew, or the posting closed before you applied. Archived roles leave this page.</dd></div></dl></details>
+<footer class="foot"><p>Tier C roles are in <code>ranked/ranked-2026-11-17.md</code>.</p></footer>
+</main>
+<aside class="rail" aria-label="Tracker"><h2>Tracker</h2><section class="lane"><details class="fold" open><summary><h3><span class="st st-saved">Saved</span> <span class="count">1</span></h3></summary></details><ol class="cards"><li class="card" id="r-50ac5d90059f"><a href="#d-r-50ac5d90059f"><span class="card-title">Business Operations Manager</span><span class="card-line"><span class="card-co">Harbor Example</span></span><span class="card-line"><span class="card-meta">Tier B, score 95</span><span class="card-when"><span class="vh">since </span>2026-11-16</span></span></a><article class="detail is-default" id="d-r-50ac5d90059f" aria-labelledby="dt-r-50ac5d90059f"><p class="back"><a href="#closed">Back to the list</a></p><header class="d-head"><h3 class="title" id="dt-r-50ac5d90059f">Business Operations Manager</h3><p class="company"><a href="https://jobs.lever.co/harbor-example" rel="noopener noreferrer" target="_blank">Harbor Example<span class="vh"> (opens in a new tab)</span></a></p><p class="tier">Tier B, score 95</p></header><p class="apply"><a href="https://jobs.example.com/harbor-example/a1000001-0000-4000-8000-000000000006/apply" rel="noopener noreferrer" target="_blank">Apply<span class="vh"> to Business Operations Manager at Harbor Example (opens in a new tab)</span></a></p><p class="status"><span class="st st-saved">Saved</span> on 2026-11-16.</p><dl class="lines"><div><dt>Why it fits</dt><dd class="pts none">not scored</dd><dd>Title matches &quot;Operations leadership&quot;.</dd></div><div><dt>Where and how</dt><dd class="pts">30 of 30</dd><dd>Remote.</dd></div><div><dt>Pay</dt><dd class="pts">30 of 30</dd><dd>Top of the stated range is 130,000 USD.</dd></div><div><dt>Skills</dt><dd class="pts">25 of 30</dd><dd>4 of your 5 key skills appear in the description (budgeting, Excel, process improvement, vendor management).</dd></div><div><dt>Level</dt><dd class="pts">3 of 3</dd><dd>Title reads as manager level.</dd></div><div><dt>Posted</dt><dd class="pts">7 of 7</dd><dd>5 days ago.</dd></div><div><dt>Company</dt><dd class="pts none">not scored</dd><dd>not one of your criteria</dd></div><div class="sum"><dt>Score</dt><dd class="pts">95 of 100</dd><dd>The points above add up to it. A line that was not scored is left out of the 100.</dd></div><div><dt>Last seen open</dt><dd>2026-11-17</dd></div></dl></article></li></ol></section><section class="lane"><details class="fold" open><summary><h3><span class="st st-applied">Applied</span> <span class="count">1</span></h3></summary></details><ol class="cards"><li class="card" id="r-3454acc06c89"><a href="#d-r-3454acc06c89"><span class="card-title">Operations Manager</span><span class="card-line"><span class="card-co">Alder Example</span></span><span class="card-line"><span class="card-meta">Tier C, score 92</span><span class="card-when"><span class="vh">since </span>2026-11-17</span></span></a><article class="detail" id="d-r-3454acc06c89" aria-labelledby="dt-r-3454acc06c89"><p class="back"><a href="#closed">Back to the list</a></p><header class="d-head"><h3 class="title" id="dt-r-3454acc06c89">Operations Manager</h3><p class="company">Alder Example</p><p class="tier">Tier C, score 92</p></header><p class="apply"><a href="https://jobs.example.com/alder-example/operations-manager" rel="noopener noreferrer" target="_blank">Apply<span class="vh"> to Operations Manager at Alder Example (opens in a new tab)</span></a></p><p class="status"><span class="st st-applied">Applied</span> on 2026-11-17.</p><dl class="lines"><div><dt>Why it fits</dt><dd class="pts none">not scored</dd><dd>Title matches &quot;Operations leadership&quot;.</dd></div><div><dt>Where and how</dt><dd class="pts">33 of 33</dd><dd>Remote.</dd></div><div><dt>Pay</dt><dd class="pts">32 of 32</dd><dd>Top of the stated range is 128,000 USD.</dd></div><div><dt>Skills</dt><dd class="pts">24 of 32</dd><dd>3 of your 5 key skills appear in the description (budgeting, Excel, vendor management).</dd></div><div><dt>Level</dt><dd class="pts">3 of 3</dd><dd>Title reads as manager level.</dd></div><div><dt>Posted</dt><dd class="pts none">not scored</dd><dd>not stated</dd></div><div><dt>Company</dt><dd class="pts none">not scored</dd><dd>not one of your criteria</dd></div><div class="sum"><dt>Score</dt><dd class="pts">92 of 100</dd><dd>The points above add up to it. A line that was not scored is left out of the 100.</dd></div><div><dt>Last seen open</dt><dd>2026-11-17</dd></div></dl></article></li></ol></section><section class="lane"><details class="fold" open><summary><h3><span class="st st-interviewing">Interviewing</span> <span class="count">1</span></h3></summary></details><ol class="cards"><li class="card" id="r-6b27ee83dc13"><a href="#d-r-6b27ee83dc13"><span class="card-title">Program Manager</span><span class="card-line"><span class="card-co">Meridian Example</span></span><span class="card-line"><span class="card-meta">Tier C, score 90</span><span class="card-when"><span class="vh">since </span>2026-11-17</span></span></a><article class="detail" id="d-r-6b27ee83dc13" aria-labelledby="dt-r-6b27ee83dc13"><p class="back"><a href="#closed">Back to the list</a></p><header class="d-head"><h3 class="title" id="dt-r-6b27ee83dc13">Program Manager</h3><p class="company"><a href="https://jobs.ashbyhq.com/meridian-example" rel="noopener noreferrer" target="_blank">Meridian Example<span class="vh"> (opens in a new tab)</span></a></p><p class="tier">Tier C, score 90</p></header><p class="apply"><a href="https://jobs.example.com/meridian-example/b2000001-0000-4000-8000-000000000003/application" rel="noopener noreferrer" target="_blank">Apply<span class="vh"> to Program Manager at Meridian Example (opens in a new tab)</span></a></p><p class="status"><span class="st st-interviewing">Interviewing</span> on 2026-11-17.</p><dl class="lines"><div><dt>Why it fits</dt><dd class="pts none">not scored</dd><dd>Title matches &quot;Program delivery&quot;.</dd></div><div><dt>Where and how</dt><dd class="pts">30 of 30</dd><dd>Remote.</dd></div><div><dt>Pay</dt><dd class="pts">30 of 30</dd><dd>Top of the stated range is 125,000 USD.</dd></div><div><dt>Skills</dt><dd class="pts">23 of 30</dd><dd>3 of your 5 key skills appear in the description (budgeting, process improvement, vendor management).</dd></div><div><dt>Level</dt><dd class="pts">0 of 3</dd><dd>Title reads as mid level, not the one you are aiming for.</dd></div><div><dt>Posted</dt><dd class="pts">7 of 7</dd><dd>5 days ago.</dd></div><div><dt>Company</dt><dd class="pts none">not scored</dd><dd>not one of your criteria</dd></div><div class="sum"><dt>Score</dt><dd class="pts">90 of 100</dd><dd>The points above add up to it. A line that was not scored is left out of the 100.</dd></div><div><dt>Last seen open</dt><dd>2026-11-17</dd></div></dl></article></li></ol></section><section class="lane"><details class="fold"><summary><h3><span class="st st-rejected">Rejected</span> <span class="count">1</span></h3></summary></details><ol class="cards"><li class="card" id="r-83b619ad3954"><a href="#d-r-83b619ad3954"><span class="card-title">Program Manager</span><span class="card-line"><span class="card-co">Northwind Example</span></span><span class="card-line"><span class="card-meta">Tier C, score 56</span><span class="card-when"><span class="vh">since </span>2026-11-17</span></span></a><article class="detail" id="d-r-83b619ad3954" aria-labelledby="dt-r-83b619ad3954"><p class="back"><a href="#closed">Back to the list</a></p><header class="d-head"><h3 class="title" id="dt-r-83b619ad3954">Program Manager</h3><p class="company"><a href="https://boards.greenhouse.io/northwind-example" rel="noopener noreferrer" target="_blank">Northwind Example<span class="vh"> (opens in a new tab)</span></a></p><p class="tier">Tier C, score 56</p></header><p class="apply"><a href="https://job-boards.example.com/northwind-example/jobs/4100003" rel="noopener noreferrer" target="_blank">Apply<span class="vh"> to Program Manager at Northwind Example (opens in a new tab)</span></a></p><p class="status"><span class="st st-rejected">Rejected</span> on 2026-11-17.</p><dl class="lines"><div><dt>Why it fits</dt><dd class="pts none">not scored</dd><dd>Title matches &quot;Program delivery&quot;.</dd></div><div><dt>Where and how</dt><dd class="pts">28 of 43</dd><dd>The posting does not say if it is remote, but it is in US.</dd></div><div><dt>Pay</dt><dd class="pts none">not scored</dd><dd>not stated</dd></div><div><dt>Skills</dt><dd class="pts">18 of 43</dd><dd>2 of your 5 key skills appear in the description (budgeting, process improvement).</dd></div><div><dt>Level</dt><dd class="pts">0 of 4</dd><dd>Title reads as mid level, not the one you are aiming for.</dd></div><div><dt>Posted</dt><dd class="pts">10 of 10</dd><dd>8 days ago.</dd></div><div><dt>Company</dt><dd class="pts none">not scored</dd><dd>not one of your criteria</dd></div><div class="sum"><dt>Score</dt><dd class="pts">56 of 100</dd><dd>The points above add up to it. A line that was not scored is left out of the 100.</dd></div><div><dt>Last seen open</dt><dd>2026-11-17</dd></div></dl></article></li></ol></section></aside>
+</body>
+</html>

@@ -215,6 +215,11 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/jobsearch.py" rank --data-dir "{D
 6. Quote every reason from the ranked file, word for word. Never re-rank, re-tier or rewrite a reason.
 7. Say that `ranked/funnel-<date>.md` holds every count of what was found and what was hidden, and offer to read it to the user word for word.
 8. After the list is shown, read `data.notice` from the rank line's JSON: it holds a one-time invitation to share a win. Show `data.notice` word for word only when it is not empty. When it is empty, say nothing about it. Never write your own invitation.
+9. Tell the user the results board is `board.html` in the data folder. When `data.open_board` from the rank line is true, run this line so the board opens in their browser, and when `data.opened` in its JSON is false, give the user the path in `data.board` to open by hand.
+
+```text
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/jobsearch.py" board --data-dir "{DATA_FOLDER}" --plugin-data "${CLAUDE_PLUGIN_DATA}"
+```
 
 ## What next
 

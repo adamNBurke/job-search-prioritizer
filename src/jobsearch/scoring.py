@@ -36,7 +36,11 @@ title ladder, then a term_scale on the title or description, then any other eval
 reasons of bonuses that earned points; with no criterion there it names the title family the role
 matched. A gapped criterion reads "not stated" when it is the slot's only entry and "<label>: not
 stated." otherwise; a slot no criterion feeds reads "not one of your criteria". reason_text is the
-same lines joined by single spaces, each as "<label>: <text>" ending in a period. Hard filters
+same lines joined by single spaces, each as "<label>: <text>" ending in a period. score_bill gives
+each line the whole points it added and the most it could have added, by the largest remainder
+method (Hamilton's) on the exact earned parts, to the base score, and again on the exact missed
+parts, to 100 minus it, ties going to the earlier line, so the shown points always add up to the
+printed score. Hard filters
 that were unknown under policy "gap" join the gaps (filters.gap_filters) and never change score
 or coverage; each is printed once, in the first slot whose criteria read one of its fields, or on
 a trailing "Also not stated" line when no slot reads it. One missing fact is listed once: a filter
@@ -55,7 +59,8 @@ skill and term texts are matched as escaped text on whole words, never as patter
 measured to the scan date passed in as today, never the wall clock, so the same inputs always
 give the same bytes. Hourly, weekly and monthly pay count as missing data (a planning
 decision). Gaps are listed in a fixed order (by criterion id) so reordering the criteria never
-changes a reason.
+changes a reason. score_bill only reads a ScoredRole (details, reason_lines, bonus_points); it
+runs no second scoring pass, stores nothing and changes no score.
 Skill rarity: a keyword_coverage criterion whose params set rarity true is scored
 with each skill's weight multiplied by 3, 2 or 1 by the share of the scan's readable postings
 that name it (skill_rarity; 1/20 or less, 1/5 or less, more; a skill no posting names counts once).
@@ -68,6 +73,7 @@ measurement.
 QA checklist: a new evaluator is one function added to EVALUATORS with the signature
 (facts, criterion, compiled, today) -> CriterionResult, a reason default, a row in
 docs/data-files.md and a row in criteria.py; each evaluator needs a hit, a miss and a gap test.
+tests/test_bill.py pins that the shown line points plus the applied bonus equal the printed score.
 """
 
 from __future__ import annotations
@@ -96,7 +102,7 @@ from jobsearch.roles_store import RoleFacts
 
 __all__ = [
     "CriterionResult", "FilterFailure", "ScoredRole", "EVALUATORS", "score_role", "score_all",
-    "title_level_named", "CAP_TIER", "skill_rarity", "skill_mentioned",
+    "title_level_named", "CAP_TIER", "skill_rarity", "skill_mentioned", "score_bill",
 ]
 
 # The one tier a cap can hold a role at: a capped role is shown at B at most.
@@ -144,6 +150,10 @@ class ScoredRole:
     # The posting's posted date, used only to break a tie between two roles at one company
     # (the newer posting wins). It is not written to any ranked file.
     posted: str | None = None
+    repost_of: str | None = None
+    # A role posted in several places is one entry; it keeps every member here, lead first
+    # (output.merge_places). A single role has none.
+    places: list[ScoredRole] = field(default_factory=list)
 
 
 Evaluator = Callable[[RoleFacts, dict, CompiledFamilies, date], CriterionResult]
@@ -151,6 +161,17 @@ Evaluator = Callable[[RoleFacts, dict, CompiledFamilies, date], CriterionResult]
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 MAX_POINTS = 3
+
+# The four title sentences criteria-build wrote before the reason lines stopped restating what
+# the reader asked for. An existing criteria file keeps its file, so _template reads one of these,
+# byte for byte, as its new form. A sentence a user edited matches none and prints as written.
+_REWORDED = {
+    'Title matches "{family}", your first choice.': 'Title matches "{family}".',
+    'Title matches your "{family}" family.': 'Title matches "{family}".',
+    'Title matches your target title "{family}".': 'Title matches "{family}".',
+    'Title matches your "{family}" family, which few sampled postings tied to your skills.':
+        'Title matches "{family}", which few sampled postings tied to your skills.',
+}
 
 
 def _template(criterion: dict, key: str, default: str, **values: object) -> str:
@@ -165,6 +186,7 @@ def _template(criterion: dict, key: str, default: str, **values: object) -> str:
     text = reasons.get(key) or reasons.get("default") or default
     if not isinstance(text, str):
         text = default
+    text = _REWORDED.get(text, text)
 
     def fill(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -190,7 +212,7 @@ def _title_ladder(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
         return _result(criterion, 0, 3, _template(
             criterion, "0", "Title is outside every family you approved."))
     points = max(0, min(match.rung, 3))
-    default = f'Title matches your "{match.label}" family.'
+    default = f'Title matches "{match.label}".'
     return _result(criterion, points, 3, _template(
         criterion, str(points), default, family=match.label))
 
@@ -259,16 +281,21 @@ def _age_bands(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
         return _result(criterion, 0, max_points, "posting date not published", gap=True)
     points = next((p for limit, p in bands if limit >= age), fallback)
     if age == 0:
-        default = "Posted today."
+        default = "Today."
     elif age == 1:
-        default = "Posted 1 day ago."
+        default = "1 day ago."
     else:
-        default = f"Posted {age} days ago."
+        default = f"{age} days ago."
     # The cap reads the age, never the points. Past cap_after_days it holds the role at B.
     cap_after = _day_limit(params, "cap_after_days")
+    held_age, clause = age, _age_clause(age)
+    if facts.repost_of:  # a repost ages from the first scan that saw it, if that is longer ago
+        seen = _age_days(facts.first_seen, today)
+        if seen is not None and seen > age:
+            held_age, clause = seen, f"it was first seen {seen} days ago"
     return _result(criterion, points, max_points, _template(
         criterion, str(points), default, days=age),
-        cap_reason=_age_clause(age) if cap_after is not None and age > cap_after else None)
+        cap_reason=clause if cap_after is not None and held_age > cap_after else None)
 
 
 def _text_of(facts: RoleFacts, name: str) -> str | None:
@@ -512,6 +539,12 @@ _FIELD_WORDS = {
 }
 
 
+def _unlabeled(sentence: str) -> str:
+    """The sentence without a leading "Company", which the Company label already says."""
+    rest = sentence.removeprefix("Company ")
+    return rest[0].upper() + rest[1:]
+
+
 def _enum_scale(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
                 today: date) -> CriterionResult:
     name = _field_name(criterion, "company_size")
@@ -524,7 +557,7 @@ def _enum_scale(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
     points = values.get(str(value).casefold(), 0)
     word = _FIELD_WORDS.get(name, name)
     return _result(criterion, points, MAX_POINTS, _template(
-        criterion, str(points), f"{word} is {value}.", value=value))
+        criterion, str(points), _unlabeled(f"{word} is {value}."), value=value))
 
 
 def _term_scale(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
@@ -539,10 +572,10 @@ def _term_scale(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
                     if _mentions(text, (term,))), key=lambda item: (item[0], item[1].casefold()))
     if not found:
         return _result(criterion, 0, MAX_POINTS, _template(
-            criterion, "0", f"{word} mentions none of the terms you listed.", term=""))
+            criterion, "0", _unlabeled(f"{word} mentions none of the terms you listed."), term=""))
     points, term = -found[0][0], found[0][1]
     return _result(criterion, points, MAX_POINTS, _template(
-        criterion, str(points), f'{word} mentions "{term}".', term=term))
+        criterion, str(points), _unlabeled(f'{word} mentions "{term}".'), term=term))
 
 
 
@@ -656,22 +689,24 @@ def _level_match(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
         if asked is None:
             return _result(criterion, 0, MAX_POINTS, "no experience asked for", gap=True)
         base = MAX_POINTS
-        default = f"The description asks for {asked} years of experience; you have {years}."
+        default = f"The description asks for {asked} years of experience" + (
+            ", more than you have." if asked > years else ".")
     else:
         base = max(0, MAX_POINTS - abs(LEVELS.index(level) - LEVELS.index(target)))
-        default = f"Title reads as {level} level; you are aiming for {target}."
+        default = f"Title reads as {level} level" + (
+            "." if level == target else ", not the one you are aiming for.")
     points = max(0, base - 1) if too_senior else base
     if too_senior and target is not None:
-        default += f" The description asks for {asked} years, more than your {years}."
+        default += f" The description asks for {asked} years, more than you have."
     # The cap is a separate gate from the points: it only reads, never changes them.
     # It fires only when the config asks for it (the user cares about level), and a title that
     # names no level word is never capped, because "mid" there is a default and not a reading.
     clauses: list[str] = []
     if params.get("cap_off_level") is True:
         if target is not None and named is not None and named != target:
-            clauses.append(f"the title reads as {named} level and you are aiming for {target}")
+            clauses.append(f"the title reads as {named} level, not the one you are aiming for")
         if too_senior:
-            clauses.append(f"the description asks for {asked} years and you have {years}")
+            clauses.append(f"the description asks for {asked} years, more than you have")
     return _result(criterion, points, MAX_POINTS, _template(
         criterion, str(points), default, level=level, target=target or "any level"),
         cap_reason="; ".join(clauses) or None)
@@ -722,22 +757,22 @@ def _location_match(facts: RoleFacts, criterion: dict, compiled: CompiledFamilie
                         ("work_mode",))
         if unread:
             return gap(_UNREAD_PLACE)
-        return done(0, "The posting does not say if it is remote, and it is not in "
-                       f"{where}.", ("work_mode",))
+        return done(0, "The posting does not say if it is remote, and it is not in a place you "
+                       "listed.", ("work_mode",))
     word = _MODE_WORDS[mode].capitalize()
     if mode not in wanted:
-        return done(0, f"{word} work is not an arrangement you want.")
+        return done(0, f"{word}, which you did not choose.")
     if mode == "remote":
-        return done(3, "Remote, which fits what you want.")
+        return done(3, "Remote.")
     if not listed:
-        return done(3, f"{word} work fits what you want.")
+        return done(3, f"{word}.")
     if not theirs:
         return gap("place not stated")
     if matched:
-        return done(3, f"{word} in {matched}, which fits what you want.")
+        return done(3, f"{word} in {matched}.")
     if unread:
         return gap(_UNREAD_PLACE)
-    return done(1, f"{word} work, but not in {where}.")
+    return done(1, f"{word}, but not in a place you listed.")
 
 
 EVALUATORS: dict[str, Evaluator] = {
@@ -774,6 +809,25 @@ def _criterion_fields(criterion: dict) -> frozenset[str]:
 def _half_up(value: Fraction) -> int:
     """An exact Fraction rounded once, half-up, to a whole number."""
     return math.floor(value + Fraction(1, 2))
+
+
+def _apportion(parts: list[Fraction], target: int) -> list[int]:
+    """Whole numbers adding up to target, each the floor or the ceiling of its part.
+
+    Largest remainder method: floor every part, then give one more to the parts with the
+    largest remainders, the earlier part first on a tie. A part with no remainder never gets one.
+    The target a caller passes always lies between the floors and the ceilings; anything else is
+    a broken caller, so it raises instead of returning numbers that do not add up.
+    """
+    shown = [math.floor(part) for part in parts]
+    extra = target - sum(shown)
+    ranked = sorted((i for i, part in enumerate(parts) if part > shown[i]),
+                    key=lambda i: (shown[i] - parts[i], i))
+    if not 0 <= extra <= len(ranked):
+        raise ValueError(f"cannot apportion {target} over {len(parts)} parts")
+    for i in ranked[:extra]:
+        shown[i] += 1
+    return shown
 
 
 # Every ranked entry reads the same seven labeled lines in this order. The slot of a
@@ -844,7 +898,7 @@ def _reason_lines(criteria: dict, details: list[CriterionResult],
             detail for _, detail in sorted(members[index], key=lambda m: m[0])]
         if index == _WHY:
             if not parts and family_label:
-                parts.append(f'Title matches your "{family_label}" family.')
+                parts.append(f'Title matches "{family_label}".')
             parts += bonus_reasons
         parts += placed[index]
         texts = [part if isinstance(part, str)
@@ -862,6 +916,40 @@ def _joined(lines: list[tuple[str, str]]) -> str:
     parts joined by single spaces, a period added where a text does not end in one."""
     return " ".join(f"{label}: {text}" if text.endswith(".") else f"{label}: {text}."
                     for label, text in lines)
+
+
+def score_bill(role: ScoredRole, criteria: dict
+               ) -> tuple[list[tuple[str, int | None, int | None]], int]:
+    """(rows, applied bonus): one (label, points, most) row per reason line, in that order.
+
+    points is the whole points the line added to the base score and most the whole points it
+    could have added; a line that was not scored (all gaps, no criterion, Also not stated) is
+    (label, None, None). The shown points add up to the base score and the shown most of the
+    scored lines to 100. The applied bonus is the part of the role's bonus that fit under 100, so
+    points plus applied bonus equal role.score. Exact Fractions throughout, never a float.
+    """
+    pairs = [(_slot_of(criterion)[0], detail)
+             for criterion, detail in zip(criteria.get("criteria", []), role.details)
+             if not detail.gap]
+    attainable = sum(detail.weight * detail.max_points for _, detail in pairs)
+    if not attainable:
+        return [(label, None, None) for label, _ in role.reason_lines], min(role.bonus_points, 100)
+    earned = [Fraction(0)] * len(SLOTS)
+    missed = [Fraction(0)] * len(SLOTS)
+    for slot, detail in pairs:
+        points = Fraction(detail.points)
+        earned[slot] += Fraction(100) * detail.weight * points / attainable
+        missed[slot] += Fraction(100) * detail.weight * (detail.max_points - points) / attainable
+    base = _half_up(sum(earned, Fraction(0)))
+    scored = sorted({slot for slot, _ in pairs})
+    got = dict(zip(scored, _apportion([earned[i] for i in scored], base)))
+    left = dict(zip(scored, _apportion([missed[i] for i in scored], 100 - base)))
+    rows: list[tuple[str, int | None, int | None]] = []
+    for label, _ in role.reason_lines:
+        slot = SLOTS.index(label) if label in SLOTS else None
+        rows.append((label, got[slot], got[slot] + left[slot]) if slot in got
+                    else (label, None, None))
+    return rows, min(role.bonus_points, 100 - base)
 
 
 def _run_evaluators(items: list[dict], facts: RoleFacts, compiled: CompiledFamilies,
@@ -902,7 +990,7 @@ def score_role(facts: RoleFacts, criteria: dict, compiled: CompiledFamilies,
         "url_apply": posting.url_apply, "first_seen": facts.first_seen,
         "last_seen": facts.last_seen, "posted": posting.posted,
         "family_id": match.family_id if match else None,
-        "family_label": match.label if match else None,
+        "family_label": match.label if match else None, "repost_of": facts.repost_of,
     }
     failure = apply_filters(facts, criteria, compiled)
     if failure is not None:

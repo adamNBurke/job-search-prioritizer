@@ -9,15 +9,16 @@ Worth full effort: research, tailored resume, letter
 
 ### Operations Manager at Northwind Example
 
-Why it fits: Title matches your "Operations leadership" family.
-Where and how: Remote, which fits what you want.
+Why it fits: Title matches "Operations leadership".
+Where and how: Remote.
 Pay: Top of the stated range is 138,000 USD.
 Skills: 5 of your 5 key skills appear in the description \(budgeting, Excel, process improvement, Six Sigma, vendor management\).
-Level: Title reads as manager level; you are aiming for manager.
-Posted: Posted 7 days ago.
+Level: Title reads as manager level.
+Posted: 7 days ago.
 Company: not one of your criteria
 Tier A, score 100
-Best of 3 roles at Northwind Example for you
+Posted in 2 locations: Remote - US; Chicago, IL.
+Best of 2 roles at Northwind Example for you
 Last seen open: 2026-11-17
 Apply: <https://job-boards.example.com/northwind-example/jobs/4100001>
 
@@ -27,12 +28,12 @@ Worth a tailored resume and the form
 
 ### Business Operations Manager at Harbor Example
 
-Why it fits: Title matches your "Operations leadership" family.
-Where and how: Remote, which fits what you want.
+Why it fits: Title matches "Operations leadership".
+Where and how: Remote.
 Pay: Top of the stated range is 130,000 USD.
 Skills: 4 of your 5 key skills appear in the description \(budgeting, Excel, process improvement, vendor management\).
-Level: Title reads as manager level; you are aiming for manager.
-Posted: Posted 5 days ago.
+Level: Title reads as manager level.
+Posted: 5 days ago.
 Company: not one of your criteria
 Tier B, score 95
 Last seen open: 2026-11-17
@@ -42,13 +43,14 @@ Apply: <https://jobs.example.com/harbor-example/a1000001-0000-4000-8000-00000000
 
 Keep in view; low priority
 
-3 roles, 2 not shown because their company is already listed. Top 1:
+3 roles, 1 not shown because its company is already listed. Top 2:
 
-- Program Manager at Meridian Example, score 90. Why it fits: Title matches your "Program delivery" family. Where and how: Remote, which fits what you want. Pay: Top of the stated range is 125,000 USD. Skills: 3 of your 5 key skills appear in the description \(budgeting, process improvement, vendor management\). Level: Title reads as mid level; you are aiming for manager. Posted: Posted 5 days ago. Company: not one of your criteria. Apply: <https://jobs.example.com/meridian-example/b2000001-0000-4000-8000-000000000003/application>
+- Operations Manager at Alder Example, score 92. Why it fits: Title matches "Operations leadership". Where and how: Remote. Pay: Top of the stated range is 128,000 USD. Skills: 3 of your 5 key skills appear in the description \(budgeting, Excel, vendor management\). Level: Title reads as manager level. Posted: not stated. Company: not one of your criteria. Apply: <https://jobs.example.com/alder-example/operations-manager>
+- Program Manager at Meridian Example, score 90. Why it fits: Title matches "Program delivery". Where and how: Remote. Pay: Top of the stated range is 125,000 USD. Skills: 3 of your 5 key skills appear in the description \(budgeting, process improvement, vendor management\). Level: Title reads as mid level, not the one you are aiming for. Posted: 5 days ago. Company: not one of your criteria. Apply: <https://jobs.example.com/meridian-example/b2000001-0000-4000-8000-000000000003/application>
 
 ## Funnel
 
-23 scanned, 5 passed filters, 1 A, 1 B, 3 C
+23 scanned, 1 pasted, 6 passed filters, 1 A, 1 B, 4 C
 
 Top reasons roles were filtered out:
 - Title outside your approved families: 14
