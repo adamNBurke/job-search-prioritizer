@@ -19,10 +19,16 @@ job-search-prioritizer is a [Claude Code](https://code.claude.com/docs) plugin f
       |
   A, B and C tiers, reason first, link to apply
       |
+  a results board in your browser, with a tracker
+      |
   a cover letter, at least 80% your own words (optional)
 ```
 
 Every scan and rank also writes `board.html` in your data folder, a page of your tier A and B roles with what is new marked and listed first, and a tracker that holds each role you have given a status. To give a role a status (saved, applied, interviewing, rejected or archived), tell Claude, for example "I applied to the Operations Manager role at Acme", and the [track skill](skills/track/SKILL.md) records it with the date. It opens in your browser when something is new. A rerun is the [scan skill](skills/scan/SKILL.md) again, and its results open with the new roles. To open it again without a scan, ask Claude to open your board.
+
+The board for Casey, the fictional job seeker in the [demo](demo/casey-ops/):
+
+![The results board for Casey. On the left, a tracker with one role each under Saved, Applied and Interviewing, and a folded Rejected lane. In the middle, the tier A list with one role marked New. On the right, that role's detail: an Apply button, the two locations it is posted in, and the points each line added to its score of 100.](demo/casey-ops/screenshots/results-board.png)
 
 It runs only when you start it, and only inside Claude Code. Its skills rely on Claude Code features such as the [plugin marketplace](https://code.claude.com/docs/en/discover-plugins) and its pick-from-a-list questions, so it does not run in [Codex](https://github.com/openai/codex) or other AI agents. I use it on macOS, and automated checks run its tests and its skills in real terminals on macOS, Windows and Linux for every change. Reports from Windows and Linux users are welcome through the [Bug report form](https://github.com/adamNBurke/job-search-prioritizer/issues/new/choose).
 
@@ -40,13 +46,13 @@ It reads the public job boards that companies host on [Greenhouse](https://www.g
 
 ## See a full run
 
-A full run on a fictional job seeker, Casey, lives in the folder [`demo/casey-ops/`](demo/casey-ops/). It shows the interview answers, the ranked list and a cover letter in which at least 80% of the words are Casey's own (the check counted 7 of 348 body words as changed, plus 1 join), with nothing real in it.
+A full run on a fictional job seeker, Casey, lives in the folder [`demo/casey-ops/`](demo/casey-ops/). It shows the interview answers, the ranked list, the results board and a cover letter in which at least 80% of the words are Casey's own (the check counted 7 of 348 body words as changed, plus 1 join), with nothing real in it.
 
 Start with the [walkthrough of the demo](demo/casey-ops/README.md). It says what each file shows and who wrote it: Casey, the agent, or the code.
 
-To see the results board, download [`demo/casey-ops/3-ranked/board.html`](demo/casey-ops/3-ranked/board.html) and open it in a browser, since GitHub shows an HTML file as source.
+To click through the results board pictured above, download [`demo/casey-ops/3-ranked/board.html`](demo/casey-ops/3-ranked/board.html) and open it in a browser, since GitHub shows an HTML file as source.
 
-Pictures of the tool on Casey's fictional data. The first and the last are screenshots of it running in Claude Code. The middle one is the ranked list, rendered from the file the tool wrote:
+More pictures of the tool on Casey's fictional data. The first and the last are screenshots of it running in Claude Code. The middle one is the ranked list, rendered from the file the tool wrote:
 
 ![The interview asks which job titles you want and shows a pick-all-that-fit list, with a one-line reason under each title.](demo/casey-ops/screenshots/interview-picker.png)
 

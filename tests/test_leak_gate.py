@@ -694,7 +694,7 @@ def test_the_shipped_policy_pins_every_screenshot():
     allowlist = json.loads(POLICY.read_text(encoding="utf-8"))["binary_allowlist"]
     shots = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "demo/casey-ops/screenshots").glob("*.png"))
     assert sorted(allowlist) == shots
-    assert len(shots) == 3
+    assert len(shots) == 4
     for rel, pin in allowlist.items():
         assert pin == hashlib.sha256((REPO / rel).read_bytes()).hexdigest(), rel
 

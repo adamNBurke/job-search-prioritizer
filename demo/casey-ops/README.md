@@ -53,7 +53,9 @@ Folder: [3-ranked](3-ranked)
   with a click opening the points each line added to its score. Casey gave the other four roles a status,
   so they sit as cards in the tracker beside the list, one each in Saved, Applied and Interviewing, and the
   rejected one in the folded Rejected lane. It is a web page, so download it and open it in a browser;
-  GitHub shows only its source.
+  GitHub shows only its source. A picture of it:
+
+  ![The results board for Casey: the tracker on the left, the tier A list with one role marked New in the middle, and that role's detail on the right.](screenshots/results-board.png)
 - [funnel.md](3-ranked/funnel.md) shows where every posting went: scanned, merged as a duplicate,
   dropped for the wrong title, rejected by a filter, or ranked. It now opens with the tier A and B roles that
   are new since the earlier scan.

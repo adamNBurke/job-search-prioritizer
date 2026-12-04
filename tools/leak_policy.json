@@ -50,7 +50,8 @@
   "binary_allowlist": {
     "demo/casey-ops/screenshots/interview-picker.png": "66d8e5c9b2ac1a888e6e5e34be0224b687231b45e82213be66c0c8313f54f2db",
     "demo/casey-ops/screenshots/letter.png": "1162068feaa445e3ad92c122567841e199fd0bc892bde0bc0474ed6624422e5c",
-    "demo/casey-ops/screenshots/ranked-list.png": "7b812724c41f41606664c46c05d1e7ace5b27c84c990debad0e01ca133a44561"
+    "demo/casey-ops/screenshots/ranked-list.png": "7b812724c41f41606664c46c05d1e7ace5b27c84c990debad0e01ca133a44561",
+    "demo/casey-ops/screenshots/results-board.png": "720a109d4b28599bdf0d1d6cd847f476fc04ed9c427f1419efe35160a00a84ba"
   },
   "min_denylist_terms": 5
 }
