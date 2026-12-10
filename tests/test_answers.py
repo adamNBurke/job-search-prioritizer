@@ -311,18 +311,14 @@ def test_a_known_region_code_is_accepted(code):
 
 # a repeated skill and a pay floor past the cap -------------------------
 
-def skill(term: str) -> dict:
-    return {"term": term, "aliases": [], "origin": "stated"}
-
-
 @pytest.mark.parametrize("first, second", [("SQL", "sql"), ("Six Sigma", "six  sigma")])
 def test_a_skill_listed_twice_is_refused_naming_both_positions(first, second):
-    errs = answers.validate_answers(changed(skills=[skill(first), skill(second)]), "")
+    errs = answers.validate_answers(changed(skills=[stated(first), stated(second)]), "")
     assert len(errs) == 1 and has(errs, "skills[1]", "skills[0]", "once"), errs
 
 
 def test_distinct_skills_are_not_a_repeat():
-    assert answers.validate_answers(changed(skills=[skill("SQL"), skill("Python")]), "") == []
+    assert answers.validate_answers(changed(skills=[stated("SQL"), stated("Python")]), "") == []
 
 
 def test_a_pay_floor_above_the_cap_is_refused_and_the_cap_itself_is_accepted():

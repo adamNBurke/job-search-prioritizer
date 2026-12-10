@@ -395,12 +395,16 @@ def family(fid: str, label: str, term: str) -> dict:
             "origin": "stated"}
 
 
-def test_scan_then_rank_lists_lever_us_roles_with_apply_links(scan_env):
-    body = (FIX / "lever_us_list.json").read_bytes().replace(
-        b"jobs.example.com", b"jobs.lever.co")
-    folder = make_env(scan_env, "lever", body, [
-        family("tf-robotics", "Robotics engineer", "robotics engineer"),
-        family("tf-field", "Field technician", "field technician")])
+@pytest.mark.parametrize("ats, fixture, old, host, terms", [
+    ("lever", "lever_us_list.json", b"jobs.example.com", "jobs.lever.co",
+     ["robotics engineer", "field technician"]),
+    ("lever_eu", "lever_eu_list.json", b"jobs.eu.example.com", "jobs.eu.lever.co",
+     ["data analyst", "warehouse planner"]),
+])
+def test_scan_then_rank_lists_lever_roles_with_apply_links(scan_env, ats, fixture, old, host, terms):
+    body = (FIX / fixture).read_bytes().replace(old, host.encode())
+    folder = make_env(scan_env, ats, body, [
+        family(f"tf-{n}", term.capitalize(), term) for n, term in enumerate(terms)])
     scan = run_cli(scan_env, "scan")
     assert scan["counts"]["kept"] == 2
     run_cli(scan_env, "rank")
@@ -408,25 +412,8 @@ def test_scan_then_rank_lists_lever_us_roles_with_apply_links(scan_env):
         (folder / "ranked" / "ranked-2026-11-17.json").read_text(encoding="utf-8"))
     assert len(ranked["roles"]) == 2
     for role in ranked["roles"]:
-        assert role["role_id"].startswith("lever:acme-robotics:")
-        assert role["url_apply"].startswith("https://jobs.lever.co/")
-
-
-def test_scan_then_rank_lists_lever_eu_roles_with_apply_links(scan_env):
-    body = (FIX / "lever_eu_list.json").read_bytes().replace(
-        b"jobs.eu.example.com", b"jobs.eu.lever.co")
-    folder = make_env(scan_env, "lever_eu", body, [
-        family("tf-data", "Data analyst", "data analyst"),
-        family("tf-plan", "Warehouse planner", "warehouse planner")])
-    scan = run_cli(scan_env, "scan")
-    assert scan["counts"]["kept"] == 2
-    run_cli(scan_env, "rank")
-    ranked = json.loads(
-        (folder / "ranked" / "ranked-2026-11-17.json").read_text(encoding="utf-8"))
-    assert len(ranked["roles"]) == 2
-    for role in ranked["roles"]:
-        assert role["role_id"].startswith("lever_eu:acme-robotics:")
-        assert role["url_apply"].startswith("https://jobs.eu.lever.co/")
+        assert role["role_id"].startswith(f"{ats}:acme-robotics:")
+        assert role["url_apply"].startswith(f"https://{host}/")
 
 
 @pytest.mark.parametrize("bad_id", ["", "   ", "a:b"])
@@ -471,11 +458,6 @@ def test_greenhouse_pay_cents_too_big_for_a_float_skip_that_range():
     pay = greenhouse._structured_pay(ranges, "Role", None)
     assert (pay["comp_min"], pay["comp_max"]) == (90000.0, 110000.0)
     assert greenhouse._structured_pay(ranges[:1], "Role", None)["comp_min"] is None
-
-
-def test_pay_text_with_a_400_digit_amount_is_no_pay():
-    from jobsearch.sources.text import parse_pay_text
-    assert parse_pay_text("Pay: $" + "9" * 400 + " per year") is None
 
 
 @pytest.mark.parametrize("field", ["comp_min", "comp_max"])

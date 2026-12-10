@@ -10,12 +10,9 @@ Request count for this run: 12 GETs (10 job-board, 2 Hacker News), paced at 1 se
 
 ## Findings that change what later plans build
 
-- Greenhouse list items are not uniform. One of 260 postings carries an extra key `education`. An adapter must treat list-item keys as open-ended and read fields by name, never by position or fixed key set.
 - Greenhouse `?content=true` is what makes a list item rich: without it the list drops `content`, `departments`, `offices` and the three `ai_*` keys, and keeps `first_published`, `metadata` and `data_compliance`. `board_url` already adds `content=true`.
-- Greenhouse `pay_input_ranges` exists only on a single job fetched with `?pay_transparency=true`. The same single job without the parameter has no such key. The list never carries it.
-- The `fetch` result keeps only the `content-type` header, live and from the cache. `etag`, `last-modified`, cache-control, content-encoding and `age` are visible on the wire but are dropped before the caller sees them, because the fetcher never sends a conditional request (it re-fetches after the cache TTL). `etag` and `last-modified` were stored until 2026-11-23 and removed as unread.
-- Greenhouse sends `content-encoding: gzip`; the 4 MB list with content is about 4,047,606 bytes after decoding. The response size cap must be set against decoded size, and must leave room above 4.1 MB for the Greenhouse list and 4.6 MB for the Ashby list (4,530,476 bytes decoded), or a normal board will be refused.
-- Only Ashby's 404 is not JSON. `decode_json` on that body raises, so a 404 must be handled by status before any JSON decode.
+- The `fetch` result keeps only the `content-type` header, live and from the cache. `etag`, `last-modified`, cache-control, content-encoding and `age` are visible on the wire but are dropped before the caller sees them, because the fetcher never sends a conditional request (it re-fetches after the cache TTL).
+- The response size cap must be set against decoded size, and must leave room above 4.1 MB for the Greenhouse list and 4.6 MB for the Ashby list, or a normal board will be refused.
 - No response carried a rate-limit header (`x-ratelimit*`, `retry-after`). That is an observation of 12 responses, not a statement that no limit exists. The 1 second per host pacing remains the control.
 
 ## Greenhouse
@@ -38,7 +35,7 @@ Docs: https://docs.greenhouse.io/job-board.html (board API at boards-api.greenho
 | Null fields | n/a | `application_deadline`, `ai_disclaimer`, `include_ai_disclaimer` and `ai_opt_out_request_url` were null on every posting. `data_compliance` was a non-empty list on every posting. |
 | Apply URL host | `boards.greenhouse.io` in older docs | `absolute_url` host is `job-boards.greenhouse.io` on all 260. |
 | 404 | undocumented | HTTP 404, `content-type: application/json`, 38 bytes, exact body `{"status":404,"error":"Job not found"}`. This is returned for a nonexistent BOARD on the list URL too, so the message says "Job" even though the board is what is missing. |
-| Size, caching, encoding | n/a | List with content: 4,047,606 bytes decoded, `content-encoding: gzip`, `etag: W/"..."`, `cache-control: max-age=0, private, must-revalidate`, `vary: Origin, Accept-Encoding`, `via` a CDN. 404: `cache-control: no-cache`, no etag. No rate-limit headers. |
+| Size, caching, encoding | n/a | List with content: 4,047,606 bytes decoded, `content-encoding: gzip`, `etag: W/"..."`, `cache-control: max-age=0, private, must-revalidate`, `vary: Origin, Accept-Encoding`, `via` a CDN. 404: `cache-control: no-cache`, no etag. |
 | Language | n/a | `language` was `en` on all 260. |
 
 ## Lever (US and EU)
@@ -59,7 +56,7 @@ Docs: https://github.com/lever/postings-api. The US host is `api.lever.co`; the 
 | Compensation placement | `salaryRange` top-level on the posting | Confirmed: `salaryRange` sits on the posting object itself, not under `categories`. |
 | Apply URL hosts | `hostedUrl`, `applyUrl` | US: both on `jobs.lever.co`. EU: both on `jobs.eu.lever.co`. |
 | 404 | undocumented | HTTP 404, `content-type: application/json; charset=utf-8`, 41 bytes, exact body `{"ok":false,"error":"Document not found"}`, with an `etag` header. |
-| Size, caching | n/a | US list 83,523 bytes, EU list 1,539,759 bytes (both without `content-encoding` in this run). Headers: `content-type: application/json; charset=utf-8` and `etag: W/"..."` only. No cache-control and no rate-limit headers. |
+| Size, caching | n/a | US list 83,523 bytes, EU list 1,539,759 bytes (both without `content-encoding` in this run). Headers: `content-type: application/json; charset=utf-8` and `etag: W/"..."` only. No cache-control. |
 
 ## Ashby
 
@@ -77,7 +74,7 @@ Docs: https://developers.ashbyhq.com/docs/public-job-posting-api (endpoint at ap
 | Remote and workplace | `isRemote` | `isRemote` true on all 75 and `workplaceType` the string `Remote` on all 75 (capitalized, unlike Lever). Also `isListed` (true on all), `shouldDisplayCompensationOnJobPostings` (true on all), `address.postalAddress` (an object with between 1 and 4 of postalCode, addressRegion, addressCountry and addressLocality), and `secondaryLocations[]` of `{location, address}`. |
 | Apply URL hosts | `jobUrl`, `applyUrl` | Both on `jobs.ashbyhq.com`. |
 | 404 | undocumented | HTTP 404, `content-type: text/plain; charset=utf-8`, 9 bytes, exact body `Not Found`. NOT JSON. |
-| Size, caching | n/a | 4,530,476 bytes decoded, `content-encoding: gzip`, `cache-control: public, max-age=60, stale-while-revalidate=60`, `etag: W/"job-board:..."`, an `age` header, behind a CDN. The 404 has no cache-control and no etag. No rate-limit headers. |
+| Size, caching | n/a | 4,530,476 bytes decoded, `content-encoding: gzip`, `cache-control: public, max-age=60, stale-while-revalidate=60`, `etag: W/"job-board:..."`, an `age` header, behind a CDN. The 404 has no cache-control and no etag. |
 
 ## Description text and the leak gate
 
@@ -89,7 +86,7 @@ Hacker News "Ask HN: Who is hiring?" is read through the official Firebase API (
 
 - `user/whoishiring.json` returns an object with `about` (string), `created` (int), `id` (string), `karma` (int) and `submitted` (list of integer item ids, newest first; 553 ids in this run).
 - The newest "Ask HN: Who is hiring? (Month YYYY)" item is a story with keys by, descendants, id, kids, score, text, time, title, type. `type` is `story`, `kids` is a list of integer comment ids (282 in this run), and `time` is epoch seconds.
-- Both responses were `application/json; charset=utf-8` with `cache-control: no-cache`. No rate-limit headers.
+- Both responses were `application/json; charset=utf-8` with `cache-control: no-cache`.
 - Only the story item was fetched, not its comments. Comment bodies are free text and a 1.1 source would need its own review before any fixture is made.
 
 ## Machine-readable keysets

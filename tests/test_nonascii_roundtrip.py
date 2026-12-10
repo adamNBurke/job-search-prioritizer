@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import unicodedata
 from pathlib import Path
 
 import pytest
@@ -34,13 +33,6 @@ def test_json_round_trips_in_a_non_ascii_data_folder(tmp_path: Path) -> None:
     assert "日本語".encode("utf-8") in raw
     assert not raw.startswith(b"\xef\xbb\xbf")  # no BOM
     assert b"\r\n" not in raw  # no newline translation on Windows
-
-
-def test_non_ascii_folder_names_compare_equal_after_nfc(tmp_path: Path) -> None:
-    folder = tmp_path / FOLDER_NAME
-    paths.init_data_dir(folder, None, "0.0.1")
-    listed = [unicodedata.normalize("NFC", name) for name in sorted(os.listdir(tmp_path))]
-    assert unicodedata.normalize("NFC", FOLDER_NAME) in listed
 
 
 def test_empty_round_trip_is_zero_bytes_with_no_bom(tmp_path: Path) -> None:

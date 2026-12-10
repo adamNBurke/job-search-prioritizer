@@ -29,10 +29,6 @@ NAME = "rank"
 HELP = "Rank the latest scan into tiers, with the reason first and a link to apply."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 UNCALIBRATED = ("Tier cutoffs have not been set from your own results yet. Run criteria-test, "
                 "then calibrate.")
 

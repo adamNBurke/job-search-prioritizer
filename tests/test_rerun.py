@@ -19,6 +19,7 @@ import json
 from dataclasses import replace
 
 import pytest
+import test_board
 from helpers import board, tracker_lines
 from test_output import DATE, criteria, rank_input, role
 from test_scan import DAY2, DAY3, Web, gh, make_env  # noqa: F401  (make_env is a fixture)
@@ -54,11 +55,6 @@ def test_previous_scan_date_is_the_greatest_earlier_scan(tmp_path):
     assert roles_store.previous_scan_date(tmp_path / "nowhere", "2026-11-17") is None
 
 
-def test_a_second_scan_on_the_same_date_leaves_the_previous_date_alone(tmp_path):
-    scan_folder(tmp_path, "2026-11-10", "2026-11-17")
-    assert roles_store.previous_scan_date(tmp_path, "2026-11-17") == "2026-11-10"
-
-
 # --------------------------------------------------------------------------- the rule for new
 
 
@@ -77,6 +73,36 @@ def test_first_seen_on_the_scan_date_is_new_and_the_day_before_is_not(tmp_path):
     previous, new = output.new_roles(tmp_path, rank_input(scored), scored, criteria())
     assert previous == "2026-11-10"
     assert [r.role_id for r in new] == ["on"]
+
+
+def test_on_a_second_scan_of_the_date_only_roles_the_earlier_scan_had_not_found_are_new(tmp_path):
+    scan_folder(tmp_path, "2026-11-10", DATE)
+    scored = [seen("shown", 90, DATE, company="One"), seen("fresh", 80, DATE, company="Two"),
+              seen("old", 85, "2026-11-01", company="Three")]
+    ranked = replace(rank_input(scored), seen_today=frozenset({"shown"}))
+    previous, new = output.new_roles(tmp_path, ranked, scored, criteria())
+    assert previous == DATE  # the earlier scan is the one of this date, not the one on the 10th
+    assert [r.role_id for r in new] == ["fresh"]
+
+
+def test_a_role_in_two_places_is_not_new_when_the_earlier_scan_found_one_of_them(tmp_path):
+    scan_folder(tmp_path, DATE)
+    places = [seen(f"p{n}", 90 - n, DATE, locations=[f"City{n}"]) for n in (1, 2)]
+    entries = output.merge_places(places, criteria())
+    assert len(entries) == 1
+    shown = replace(rank_input(entries), seen_today=frozenset({"p2"}))
+    assert output.new_roles(tmp_path, shown, entries, criteria())[1] == []
+    other = replace(rank_input(entries), seen_today=frozenset({"elsewhere"}))
+    assert len(output.new_roles(tmp_path, other, entries, criteria())[1]) == 1
+
+
+def test_an_empty_seen_today_makes_every_role_of_the_date_new_with_no_scans_folder(tmp_path):
+    scored = [seen("a1", 90, DATE, company="Alpha"), seen("b1", 60, DATE, company="Beta"),
+              seen("old", 95, "2026-11-01", company="Old"), seen("c1", 10, DATE, company="Gamma")]
+    ranked = replace(rank_input(scored), seen_today=frozenset())
+    previous, new = output.new_roles(tmp_path, ranked, scored, criteria())
+    assert previous == DATE
+    assert [r.role_id for r in new] == ["a1", "b1"]
 
 
 def test_a_reopened_role_keeps_its_earlier_first_seen_and_is_not_new(tmp_path):
@@ -133,6 +159,22 @@ def test_a_first_scan_with_no_tier_a_or_b_role_says_so(tmp_path):
     assert summaries.FIRST_SCAN_EMPTY in text and "### " not in text
 
 
+def test_a_second_scan_of_the_date_with_nothing_new_says_so_without_first(tmp_path):
+    scan_folder(tmp_path, DATE)
+    scored = [seen("c1", 10, DATE)]
+    text = funnel_text(tmp_path, scored, replace(rank_input(scored), seen_today=frozenset()))
+    assert f"Nothing new since your earlier scan on {DATE}." in text and "First scan" not in text
+
+
+def test_a_second_scan_of_the_date_leads_with_only_the_roles_the_earlier_scan_had_not_found(tmp_path):
+    scan_folder(tmp_path, DATE)
+    scored = [seen("a1", 90, DATE, company="Alpha"), seen("b1", 60, DATE, company="Beta")]
+    text = funnel_text(tmp_path, scored, replace(rank_input(scored), seen_today=frozenset({"a1"})))
+    lead = lead_of(text)
+    assert f"1 new since your earlier scan on {DATE}." in lead and "First scan" not in lead
+    assert "at Beta" in lead and "at Alpha" not in lead
+
+
 def test_a_rerun_names_its_new_roles_with_a_count(tmp_path):
     scan_folder(tmp_path, "2026-11-10", DATE)
     scored = [seen("a1", 90, DATE, company="Alpha"), seen("b1", 60, DATE, company="Beta"),
@@ -142,6 +184,36 @@ def test_a_rerun_names_its_new_roles_with_a_count(tmp_path):
     lead = text[text.index(LEAD_HEADING):text.index(COUNTS_HEADING)]
     assert "at Alpha" in lead and "at Beta" in lead and "at Old" not in lead
     assert "Best of" not in lead and "Also tier A" not in lead
+
+
+def new_lead(tmp_path, count: int) -> tuple[str, list]:
+    """The funnel lead and the scored roles for `count` new tier A roles on a rerun."""
+    scan_folder(tmp_path, "2026-11-10", DATE)
+    scored = [seen(f"a{n:02d}", 90 - n % 5, DATE, company=f"Company{n:02d}") for n in range(count)]
+    text = funnel_text(tmp_path, scored)
+    return text[text.index(LEAD_HEADING):text.index(COUNTS_HEADING)], scored
+
+
+def test_the_new_roles_section_lists_the_best_25_and_counts_the_rest(tmp_path):
+    lead, scored = new_lead(tmp_path, 30)
+    assert "30 new since the scan of 2026-11-10. The best 25 are below; 5 more are on your board " \
+           f"and in ranked/ranked-{DATE}.csv." in lead
+    assert lead.count("### ") == summaries.NEW_SHOWN == 25
+    assert "at Company29" not in lead and "at Company00" in lead  # the first 25 in the engine's order
+    output.write_ranked(tmp_path, rank_input(scored), scored, criteria())
+    ranked = json.loads((tmp_path / "ranked" / f"ranked-{DATE}.json").read_text(encoding="utf-8"))
+    assert len(ranked["roles"]) == 30  # the limit cuts the chat printout only
+
+
+def test_exactly_25_new_roles_get_no_more_sentence(tmp_path):
+    lead, _ = new_lead(tmp_path, 25)
+    assert lead.count("### ") == 25 and "more are on" not in lead and "more is on" not in lead
+
+
+def test_26_new_roles_say_one_more_is_on_the_board_and_in_the_ranked_csv(tmp_path):
+    lead, _ = new_lead(tmp_path, 26)
+    assert lead.count("### ") == 25
+    assert f"The best 25 are below; 1 more is on your board and in ranked/ranked-{DATE}.csv." in lead
 
 
 def test_a_rerun_with_nothing_new_has_a_one_line_lead(tmp_path):
@@ -199,17 +271,89 @@ def test_real_scans_lead_with_the_new_roles_and_open_the_board_only_for_news(mak
     assert "1 new since the scan of 2026-11-17." in text and text.count("\n### ") == 1
     assert "Data Analyst III" in text.split(COUNTS_HEADING)[0]
 
-    # A second scan on the same date keeps that date's new role new, and the scan before is
-    # still the one on the 17th.
+    # A second scan of that date, after its rank, finds nothing the rank had not listed, and the
+    # scan before is still the one on the 17th.
     env.scan(acme(1, 2, 3), day=DAY2)
     again, text = rank_and_read(env, "2026-11-18")
-    assert again["data"]["open_board"] is True
-    assert "1 new since the scan of 2026-11-17." in text
+    assert again["data"]["open_board"] is False
+    assert "Nothing new since your earlier scan on 2026-11-18." in text and "\n### " not in text
 
     env.scan(acme(1, 2, 3), day=DAY3)
     quiet, text = rank_and_read(env, "2026-11-19")
     assert quiet["data"]["open_board"] is False
     assert "Nothing new since the scan of 2026-11-18." in text and "\n### " not in text
+
+
+def test_a_second_scan_of_the_date_after_a_rank_calls_new_only_what_the_first_did_not_find(make_env):  # noqa: F811
+    env = rerun_env(make_env)
+    env.scan(acme(1, 2))
+    _out, text = rank_and_read(env, "2026-11-17")
+    board = (env.folder / "board.html").read_text(encoding="utf-8")
+    assert "First scan, so every tier A and B role is new." in lead_of(text)
+    assert "Scan of 2026-11-17. First scan, so every role is new." in board
+    env.scan(acme(1, 2, 3))  # the same date, after the rank of the first scan
+    out, text = rank_and_read(env, "2026-11-17")
+    board = (env.folder / "board.html").read_text(encoding="utf-8")
+    lead = lead_of(text)
+    assert out["data"]["open_board"] is True
+    assert "First scan" not in lead and "First scan" not in board
+    assert "1 new since your earlier scan on 2026-11-17." in lead
+    assert lead.count("\n### ") == 1 and "Data Analyst III" in lead
+    assert "Scan of 2026-11-17. 1 new since your earlier scan on 2026-11-17." in board
+    page = test_board.parse(board)
+    labels = page.find("p", "new")
+    assert len(labels) == 2  # one entry: its row and its detail
+    assert all("Data Analyst III" in page.text_of(label["parent"]) for label in labels)
+
+
+def test_two_scans_of_a_date_with_no_rank_between_still_read_as_a_first_scan(make_env):  # noqa: F811
+    env = rerun_env(make_env)
+    env.scan(acme(1, 2))
+    env.scan(acme(1, 2, 3))
+    _out, text = rank_and_read(env, "2026-11-17")
+    lead = lead_of(text)
+    assert summaries.FIRST_SCAN_LEAD in lead and lead.count("\n### ") == 3
+    board = (env.folder / "board.html").read_text(encoding="utf-8")
+    assert "Scan of 2026-11-17. First scan, so every role is new." in board
+
+
+def paste_role(env, company: str, day: str) -> None:
+    posting, _notes = paste.posting_from_text(
+        company, "Data Analyst", "Austin, TX", f"https://example.com/{company}", "A role.", day)
+    paste.save_pasted(env.folder, posting, day)
+
+
+def test_a_role_pasted_before_a_second_scan_of_the_date_is_not_new_again(make_env):  # noqa: F811
+    env = rerun_env(make_env)
+    env.scan(acme(1))
+    rank_and_read(env, "2026-11-17")
+    paste_role(env, "Pasted Co", "2026-11-17")
+    out, text = rank_and_read(env, "2026-11-17")  # the user reads the pasted role here
+    assert out["data"]["open_board"] is True and "at Pasted Co" in text
+    env.scan(acme(1))  # the same date, with nothing else new
+    out, text = rank_and_read(env, "2026-11-17")
+    assert out["data"]["open_board"] is False
+    assert "Nothing new since your earlier scan on 2026-11-17." in text and "\n### " not in text
+    paste_role(env, "Later Co", "2026-11-17")  # pasted after the second scan
+    out, text = rank_and_read(env, "2026-11-17")
+    assert out["data"]["open_board"] is True
+    assert "1 new since your earlier scan on 2026-11-17." in text and "at Later Co" in text
+    assert "at Pasted Co" not in lead_of(text)
+
+
+def test_a_pasted_job_the_scan_finds_under_another_id_is_not_new_again(make_env):  # noqa: F811
+    env = rerun_env(make_env)
+    env.scan(acme(1))
+    rank_and_read(env, "2026-11-17")
+    posting, _notes = paste.posting_from_text(
+        "Acme Robotics", "Data Analyst II", "Austin, TX", None, "A role.", "2026-11-17")
+    paste.save_pasted(env.folder, posting, "2026-11-17")
+    out, text = rank_and_read(env, "2026-11-17")  # the user reads the pasted job here
+    assert out["data"]["open_board"] is True and "Data Analyst II" in lead_of(text)
+    env.scan(acme(1, 2))  # the board now lists the same job as posting 2
+    out, text = rank_and_read(env, "2026-11-17")
+    assert out["data"]["open_board"] is False
+    assert "Nothing new since your earlier scan on 2026-11-17." in text and "\n### " not in text
 
 
 def test_a_role_pasted_after_the_latest_scan_is_new_on_the_next_rank(make_env):  # noqa: F811

@@ -9,7 +9,7 @@ topic, in the answers.json field order, ending with how to correct it. render_ti
 decisions, criteria) lists the kept title families in config order, each with its count stated as
 "N of M sampled postings" from the evidence the family carries, then the dropped families.
 render_funnel(folder, rank_input, scored, criteria) opens with the new tier A and B roles (a count
-sentence and each role's full entry from output._role_block, or one line saying there are none,
+sentence and the full entry of each of the best NEW_SHOWN from output._role_block, or one line saying there are none,
 by output.new_roles, then one sentence per role the tool moved or held for this scan, from
 tracker.news), then lists every count of one scan and ends with output.funnel_line
 verbatim. Each function returns text only; the command that owns the state
@@ -31,13 +31,14 @@ from pathlib import Path
 
 from jobsearch import families, roles_store, tracker
 from jobsearch.criteria_build import first_choice_key
-from jobsearch.output import (_role_block, build_funnel, funnel_text, is_held, md_escape,
-                              new_roles, rejection_counts, role_tier, scan_meta)
+from jobsearch.output import (_role_block, build_funnel, funnel_text, is_held, jobs, md_escape,
+                              new_roles, postings, rejection_counts, role_tier, scan_meta, since_words)
 from jobsearch.roles_store import RankInput
 from jobsearch.scoring import ScoredRole
 
 FIRST_SCAN_LEAD = "First scan, so every tier A and B role is new."
 FIRST_SCAN_EMPTY = "First scan. No tier A or B roles this time."
+NEW_SHOWN = 25  # most entries the funnel file's new-roles section and ranked/top-<date>.md print; the ranked files and the board hold every role
 NONE_GIVEN = "none given"
 SKIPPED = "skipped"
 NOT_STATED = "not stated"
@@ -234,20 +235,71 @@ def render_titles(evidence: dict, decisions: dict, criteria: dict,
 
 # ------------------------------------------------------------------------------------ funnel
 
-def _boards(folder: Path, scan_date: str) -> tuple[int, list[str]]:
-    """(boards read, "<company> (<why>)" for each board that failed), from scan-meta.json."""
-    boards = scan_meta(folder, scan_date).get("boards")
-    read, failed = 0, []
+def _boards(folder: Path, scan_date: str) -> tuple[list[int], list[str]]:
+    """([checked, waiting, waiting with roles, left out by field, left out by country], "<company>
+    (<why>)" for each board that failed), from scan-meta.json. A meta from before the skipped
+    counts existed has none, so they read 0."""
+    meta = scan_meta(folder, scan_date)
+    boards = meta.get("boards")
+    checked, waiting, with_roles, failed = 0, 0, 0, []
     for board in boards if isinstance(boards, list) else []:
         if not isinstance(board, dict):
             continue
         status = board.get("status")
-        if status == "ok":
-            read += 1
-        elif status in ("failed", "no_board"):
+        if status == "waiting":
+            waiting += 1
+            with_roles += 1 if isinstance(board.get("carried"), int) and board["carried"] > 0 else 0
+        elif status in ("ok", "failed", "no_board"):
+            checked += 1
+        if status in ("failed", "no_board"):
             why = "could not be reached" if status == "failed" else "was not found"
             failed.append(f"{md_escape(str(board.get('company') or board.get('slug', '')))} ({why})")
-    return read, sorted(failed)
+    skipped = meta.get("skipped")
+    skipped = skipped if isinstance(skipped, dict) else {}
+    counts = [skipped.get("field", 0), skipped.get("country", 0)]
+    return [checked, waiting, with_roles, *(c if isinstance(c, int) else 0 for c in counts)
+            ], sorted(failed)
+
+
+def _board_word(n: int) -> str:
+    return "board" if n == 1 else "boards"
+
+
+def reading_lines(checked: int, waiting: int, waiting_with_roles: int, skipped_field: int,
+                  skipped_country: int) -> list[str]:
+    """The sentences that say what a scan read, left out and left for the next scan. A waiting
+    board that was never read has no roles to keep, so roles are claimed only for the waiting boards
+    that have some (`waiting_with_roles`). Checked means status ok, failed or no_board."""
+    if checked == 0:
+        return []
+    if waiting == 0:
+        lines = ["Checked the 1 company job board in your search." if checked == 1
+                 else f"Checked all {checked} company job boards in your search."]
+    else:
+        text = f"Checked {checked} of the {checked + waiting} company job boards in your search. "
+        if waiting_with_roles == 0:
+            text += "The other 1 waits for the next scan." if waiting == 1 else (
+                f"The other {waiting} wait for the next scan.")
+        elif waiting_with_roles == waiting:
+            text += ("The other 1 waits for the next scan, and its roles from an earlier scan "
+                     "stay on your list." if waiting == 1 else
+                     f"The other {waiting} wait for the next scan, and their roles from an earlier "
+                     "scan stay on your list.")
+        else:
+            of = "the roles of 1 of them" if waiting_with_roles == 1 else (
+                f"the roles of {waiting_with_roles} of them")
+            text += (f"The other {waiting} wait for the next scan, and {of}, read on an earlier "
+                     "scan, stay on your list.")
+        lines = [text]
+    if skipped_field and skipped_country:
+        lines.append(f"Left out {skipped_field} {_board_word(skipped_field)} outside your industries and "
+                     f"company sizes, and {skipped_country} outside your countries.")
+    elif skipped_field:
+        lines.append(f"Left out {skipped_field} {_board_word(skipped_field)} outside your industries and "
+                     "company sizes.")
+    elif skipped_country:
+        lines.append(f"Left out {skipped_country} {_board_word(skipped_country)} outside your countries.")
+    return lines
 
 
 STATUS_NEWS = {
@@ -270,18 +322,22 @@ def _status_news(folder: Path, scan_date: str) -> list[str]:
 
 def _lead(folder: Path, rank_input: RankInput, scored: list[ScoredRole], criteria: dict
           ) -> list[str]:
-    """The section that opens the funnel file: the new tier A and B roles, each as the ranked
-    file's own full entry (tier A first), or one line saying there are none. The entries come from
-    output._role_block, so posting text is escaped exactly as in ranked-<date>.md."""
+    """The section that opens the funnel file: the best NEW_SHOWN new tier A and B roles, each as
+    the ranked file's own full entry (tier A first), and how many more are on the board and in the
+    ranked CSV, or one line saying there are none. The entries come from output._role_block, so
+    posting text is escaped exactly as in ranked-<date>.md."""
     previous, new = new_roles(folder, rank_input, scored, criteria)
     if previous is None:
         sentence = FIRST_SCAN_LEAD if new else FIRST_SCAN_EMPTY
-    elif new:
-        sentence = f"{len(new)} new since the scan of {md_escape(previous)}."
     else:
-        sentence = f"Nothing new since the scan of {md_escape(previous)}."
+        since = f"since {since_words(previous, rank_input.scan_date)} {md_escape(previous)}."
+        sentence = f"{len(new)} new {since}" if new else f"Nothing new {since}"
+    if len(new) > NEW_SHOWN:
+        more = len(new) - NEW_SHOWN
+        sentence += (f" The best {NEW_SHOWN} are below; {more} more {'is' if more == 1 else 'are'} "
+                     f"on your board and in ranked/ranked-{md_escape(rank_input.scan_date)}.csv.")
     lines = ["## New tier A and B roles", "", sentence, ""]
-    for role in new:
+    for role in new[:NEW_SHOWN]:
         tier = role_tier(role, criteria)
         lines += _role_block(role, tier, 0, is_held(role, tier, criteria))
     lines += _status_news(folder, rank_input.scan_date)
@@ -299,7 +355,7 @@ def render_funnel(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
     hidden = sum(e["count"] for e in rejections if e["filter_id"] == "function_review")
     others = sorted((e for e in rejections if e["filter_id"] != "function_review"),
                     key=lambda e: (-e["count"], str(e["label"])))
-    read, failed = _boards(folder, rank_input.scan_date)
+    reading, failed = _boards(folder, rank_input.scan_date)
     lines = [
         "# What the scan found", "",
         f"Scan date {md_escape(rank_input.scan_date)}. "
@@ -307,21 +363,22 @@ def render_funnel(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
         *_lead(folder, rank_input, scored, criteria),
         "## Where the roles came from", "",
     ]
-    if read or failed:
-        lines.append(f"- Boards read: {read}")
+    if reading[0] or failed:
+        lines += [f"- {line}" for line in reading_lines(*reading)]
         lines.append(f"- Boards that failed: {', '.join(failed) if failed else 'none'}")
     else:
         lines.append("- Boards read: none. No boards were read in this scan.")
     lines += [
         f"- Postings fetched: {funnel['scanned']}",
+        f"- Postings kept from boards not read in this scan: {funnel['carried']}",
         f"- Postings you pasted: {funnel['pasted']}",
-        f"- Duplicates merged: {funnel['duplicates_merged']}",
+        f"- Duplicate postings merged: {funnel['duplicates_merged']}",
         "", "## What was filtered out", "",
-        f"- Title outside your approved families: {funnel['title_gate_dropped']}",
+        f"- Title outside your approved families: {postings(funnel['title_gate_dropped'])}",
     ]
-    lines += [f"- {md_escape(str(e['label']))}: {e['count']}" for e in others]
+    lines += [f"- {md_escape(str(e['label']))}: {postings(e['count'])}" for e in others]
     lines += [
-        f"- Hidden after reading the description: {hidden}",
+        f"- Hidden after reading the description: {jobs(hidden)}",
         "", "## What is left", "",
         f"- Passed your filters: {funnel['passed']}",
         f"- Tier A: {tiers['A']}",

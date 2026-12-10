@@ -11,7 +11,11 @@ reads the file from the data folder, validates it, and returns (rejected, review
 reasons by role_id, and every role_id that has any verdict. A keep only marks a role as reviewed;
 it never changes a score, a tier or a reason. Verdicts for roles that are not in the latest scan
 are kept and ignored, because the role may reopen.
-Guardrails: a missing file is empty results. An unreadable, oversized or invalid file raises
+The agent writes only the verdicts of the pass it just made, to roles/function-pass.json, in the
+same shape. merge_pass checks that file with the same rules, adds its entries to the store (an
+entry for a role already there replaces it, so no earlier result is lost), writes the store
+atomically and only then removes the pass file.
+Guardrails: a refused pass changes nothing and stays on disk. A missing file is empty results. An unreadable, oversized or invalid file raises
 UserError naming function-review as the fix, and nothing in it is applied, so a refused file hides
 no role. A key other than role_id, verdict and reason is refused, with a named message for tier,
 score, rank, points and cap. At most 5000 verdicts, a role_id of 1 to 200 characters, a reason with
@@ -37,6 +41,7 @@ MAX_REASON = 200
 MAX_ROLE_ID = 200
 MAX_FILE_BYTES = 16_000_000  # 5000 entries of 400 characters, even if every one is \uXXXX-escaped
 FILE = paths.LAYOUT["function_verdicts"]
+PASS_FILE = paths.LAYOUT["function_pass"]
 
 _ALLOWED_KEYS = ("role_id", "verdict", "reason")
 _RANK_KEYS = frozenset({"tier", "score", "rank", "points", "cap", "tier_cap", "coverage"})
@@ -88,10 +93,10 @@ def _entry_problems(path: str, entry: object, seen: dict[str, str]) -> list[str]
     return problems
 
 
-def validate_verdicts(data: object) -> list[str]:
-    """Every problem in a verdict file as sorted, path-prefixed plain-English lines."""
+def validate_verdicts(data: object, name: str = FILE) -> list[str]:
+    """Every problem in a verdict file (named `name` in the message) as sorted, plain-English lines."""
     if not isinstance(data, dict):
-        return [f'{FILE}: needs an object like {{"schema_version": 1, "verdicts": [...]}}.']
+        return [f'{name}: needs an object like {{"schema_version": 1, "verdicts": [...]}}.']
     problems: list[str] = []
     for key in sorted(str(k) for k in data):
         if key in ("schema_version", "verdicts"):
@@ -119,9 +124,9 @@ def _refusal(detail: str) -> UserError:
     return UserError(f"{FILE} has problems: {detail} Fix it, then run function-review again.")
 
 
-def _read(folder: Path) -> tuple[object, list[str]]:
+def _read(folder: Path, name: str = FILE) -> tuple[object, list[str]]:
     """(the parsed file, its problems). A missing file is an empty, valid one."""
-    path = folder / FILE
+    path = folder / name
     if not path.exists():
         return {"schema_version": SCHEMA_VERSION, "verdicts": []}, []
     try:
@@ -130,7 +135,7 @@ def _read(folder: Path) -> tuple[object, list[str]]:
         data = fsio.read_json(path)
     except (OSError, ValueError):
         return None, ["it is not readable JSON."]
-    return data, validate_verdicts(data)
+    return data, validate_verdicts(data, name)
 
 
 def file_problems(folder: Path) -> list[str]:
@@ -151,3 +156,26 @@ def load_verdicts(folder: Path) -> tuple[dict[str, str], frozenset[str]]:
         if entry["verdict"] == "reject":
             rejected[entry["role_id"]] = entry["reason"].strip()
     return rejected, frozenset(reviewed)
+
+
+def merge_pass(folder: Path) -> list[str]:
+    """Add roles/function-pass.json to the store; return its problems, or [] when merged or absent."""
+    if not (folder / PASS_FILE).exists():
+        return []
+    new, problems = _read(folder, PASS_FILE)
+    if problems:
+        return problems
+    old, store_problems = _read(folder)
+    if store_problems:
+        raise _refusal(" ".join(store_problems[:5]))
+    fresh = {entry["role_id"]: entry for entry in new["verdicts"]}  # type: ignore[index]
+    merged = [fresh.pop(entry["role_id"], entry) for entry in old["verdicts"]]  # type: ignore[index]
+    data = {"schema_version": SCHEMA_VERSION, "verdicts": merged + list(fresh.values())}
+    problems = validate_verdicts(data, PASS_FILE)  # enforces the size limit on the merged store
+    if problems:
+        return problems
+    # The store goes first: an interruption leaves the old store and the pass, or the new store,
+    # and merging the same pass again gives the same store, so no result is ever lost.
+    fsio.write_json_atomic(folder / FILE, data)
+    (folder / PASS_FILE).unlink()
+    return []

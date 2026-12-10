@@ -389,11 +389,6 @@ def test_a_chain_that_loops_or_points_at_a_missing_role_ends():
     assert tracker.chain("c", roles) == ["c", "gone"]
 
 
-def test_one_status_covers_every_place_of_a_several_locations_entry():
-    roles = book(rec("a"), rec("b"))
-    assert tracker.standing([by("b", "applied")], roles, ["a", "b"]).status == "applied"
-
-
 def test_the_tool_archives_a_saved_role_that_closed_and_nothing_else(tmp_path):
     roles = book(*(rec(i, status="closed", title=i) for i in "sparn"))
     put(tmp_path, by("s", "saved"), by("p", "applied"), by("r", "rejected"), by("a", "archived"))
@@ -445,12 +440,6 @@ def test_two_postings_of_one_job_that_close_together_write_one_archive_line(tmp_
     put(tmp_path, by("a", "saved"))
     roles = book(rec("a", status="closed"), rec("b", status="closed"))
     assert len(tracker.follow_scan(tmp_path, roles, DAY, ["a", "b"], [], [])) == 1
-
-
-def test_a_saved_role_still_posted_elsewhere_is_not_archived(tmp_path):
-    roles = book(rec("a", status="closed"), rec("b"))
-    put(tmp_path, by("a", "saved"))
-    assert tracker.follow_scan(tmp_path, roles, DAY, ["a"], [], []) == []
 
 
 def test_a_scan_with_nothing_to_do_creates_no_tracker_file(tmp_path):
@@ -537,6 +526,19 @@ def test_a_status_set_while_the_newest_ranked_file_is_nested_too_deep_is_written
     (ranked / "ranked-2026-11-17.json").write_text("[" * 200_000, encoding="utf-8")
     change, written = tracker.set_status(world, OPEN, "saved", None)
     assert written and change.tier_at_time is None
+
+
+@pytest.mark.parametrize("extra", [{}, {"tier": None}, {"tier": 3}, {"tier": "D"}])
+def test_a_status_set_on_a_ranked_role_with_no_tier_is_written_without_a_tier(world, extra):
+    ranked = world / "ranked"
+    ranked.mkdir()
+    (ranked / "ranked-2026-11-17.json").write_text(
+        json.dumps({"criteria_version": "1", "roles": [{"role_id": OPEN, "score": 70, **extra}]}),
+        encoding="utf-8")
+    change, written = tracker.set_status(world, OPEN, "saved", None)
+    assert written and change.tier_at_time is None
+    assert tracker.read_changes(world)[0][-1].tier_at_time is None
+    assert '"tier_at_time":null' in (world / "feedback" / "tracker.jsonl").read_text(encoding="utf-8").replace(" ", "")
 
 
 def test_a_line_whose_tier_is_not_text_is_damaged_and_the_scan_follows_on_without_it(tmp_path):

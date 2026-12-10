@@ -47,6 +47,7 @@ LAYOUT: dict[str, str] = {
     "marks": "feedback/marks.jsonl",
     "function_worklist": "roles/function-worklist.json",
     "function_verdicts": "roles/function-verdicts.json",
+    "function_pass": "roles/function-pass.json",
     "writing_samples": "profile/samples",
     "settings": "config/settings.json",
     "notices": "config/notices.json",

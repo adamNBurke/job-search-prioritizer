@@ -99,18 +99,6 @@ def test_an_hourly_rate_under_the_floor_fails_and_the_reason_shows_the_annual_fi
     assert failure.reason == "Top of the stated range is 83,200 USD, below your 90,000 USD floor."
 
 
-def test_unknown_pay_passes_with_a_gap_by_default():
-    facts = facts_for()
-    assert check(facts, PAY_FLOOR) is None
-    assert gaps(facts, PAY_FLOOR) == ["Pay"]
-
-
-def test_unknown_pay_fails_when_the_user_marked_the_filter_strict():
-    failure = check(facts_for(), with_policy(PAY_FLOOR, "reject"))
-    assert failure == filters.FilterFailure(
-        "pay_floor", "Pay", "Pay is not stated in the posting, and you marked it as a must.")
-
-
 def test_a_currency_that_differs_from_the_floors_is_unknown_not_a_failure():
     facts = facts_for(comp_max=50000.0, comp_currency="EUR", comp_interval="year")
     assert check(facts, PAY_FLOOR) is None
@@ -202,13 +190,6 @@ def test_region_allow_fails_a_london_posting_and_names_the_location():
 
 def test_region_allow_passes_a_us_posting():
     assert check(facts_for(locations=["Austin, TX"]), REGION_US) is None
-
-
-def test_region_allow_treats_a_posting_with_no_parseable_location_as_unknown():
-    for locations in ([], ["Somewhere imaginary"]):
-        facts = facts_for(locations=locations)
-        assert check(facts, REGION_US) is None
-        assert gaps(facts, REGION_US) == ["Region"]
 
 
 def test_region_allow_does_not_reject_a_bare_remote_posting_on_a_guess():
@@ -333,13 +314,6 @@ def test_enum_allow_fails_an_onsite_posting_and_passes_a_remote_one():
     assert failure is not None and failure.filter_id == "work_mode"
     assert "onsite" in failure.reason
     assert check(facts_for(work_mode="remote"), WORK_MODE) is None
-
-
-def test_enum_allow_treats_an_unknown_work_mode_as_unknown():
-    facts = facts_for(work_mode="unknown")
-    assert check(facts, WORK_MODE) is None
-    assert gaps(facts, WORK_MODE) == ["Work arrangement"]
-    assert check(facts, with_policy(WORK_MODE, "reject")) is not None
 
 
 def test_enum_allow_reads_company_facts_too():

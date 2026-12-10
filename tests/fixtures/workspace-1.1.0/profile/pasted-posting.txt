@@ -1,0 +1,6 @@
+Company: Alder Example
+Title: Operations Manager
+Location: Remote - US
+Link: https://jobs.example.com/alder-example/operations-manager
+
+Alder Example is an invented company, made up for this demo. The Operations Manager runs vendor management and the quarterly budgeting cycle, builds the Excel reports the team uses, and is paid 115,000 to 128,000 USD a year.

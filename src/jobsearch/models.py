@@ -138,7 +138,11 @@ class Posting:
             if value is not None and (isinstance(value, bool)
                                       or not isinstance(value, (int, float))):
                 raise _bad(key, "must be a number or null")
-            if isinstance(value, float) and not math.isfinite(value):
+            try:
+                finite = value is None or math.isfinite(value)
+            except OverflowError:  # an integer too large for a float
+                finite = False
+            if not finite:
                 raise _bad(key, "must be a finite number or null")
         for key in ("posted", "fetched_at"):
             value = data[key]

@@ -27,10 +27,6 @@ MAX_SHOWN = 10
 FIX_NEXT = "Fix the listed fields and run criteria-validate again."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     path = folder / paths.LAYOUT["criteria"]

@@ -169,3 +169,13 @@ def test_negative_controls_make_each_check_fire() -> None:
     assert has_em_dash("one " + EM_DASH + " two") and not has_em_dash("one - two")
     assert broken_links("[a](nope.md) [b](https://example.com) [c](#top) [d](CONTRIBUTING.md#license)", ROOT) == ["nope.md"]
     assert broken_links("[e](../outside.md)", ROOT) == ["../outside.md"]
+
+
+def test_the_readme_says_what_the_install_screens_show() -> None:
+    flat = " ".join(_read(ROOT / "README.md").split())
+    for sentence in (
+        'Claude Code then asks whether you trust the folder. The marked answer is "No, exit", which closes Claude Code, so choose "Yes, I trust this folder".',
+        'The second one opens a list of places to install the plugin, and "Install for you (user scope)" is already marked, so press Enter on it:',
+        "If its installer says its folder is not in your PATH, run the lines it prints for that, or a new terminal window will not find `claude`.",
+    ):
+        assert sentence in flat

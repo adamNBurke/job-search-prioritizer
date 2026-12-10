@@ -25,10 +25,6 @@ HELP = "Show the proposed job title families with real counts from the sample."
 VIEW = f"{paths.LAYOUT['titles']}/proposal-view.md"
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     evidence = titles.latest_evidence(folder)

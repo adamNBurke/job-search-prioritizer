@@ -4,23 +4,30 @@ Purpose
     The shipped directory (src/jobsearch/data/boards.json) must hold only boards that exist,
     have open postings, and really belong to the named company (a guessed
     slug can be a different company). This tool turns the public seed list into that file.
-    Industry, size and stage in the seed are approximate maintainer tags from public knowledge,
-    not verified facts; only existence, postings and identity are verified.
+    Industry, size and stage in the seed are tags with a recorded basis and date, or unknown,
+    and are not verified facts; only existence, postings, identity and countries come from the
+    board.
 
 Logic
-    1. Read the seed (default tools/directory_seed.json): {"rows": [{company, ats, slug,
-       industry, size, stage}, ...]}.
-    2. For each row, check the vocabularies, then GET the lean list URL (netguard.board_url with
-       lean=True) through fetch.fetch with Purpose.ATS_API: one anonymous, read-only GET per
-       row, paced at one second per host by the fetch layer.
+    1. Read the seed (default tools/directory_seed.json): {"rows": [{company, ats, slug, source,
+       industry, size, stage, tag_basis, tagged_on}, ...]}. A tag is null exactly when its basis
+       is none. company may be empty for an id whose list gives no name.
+    2. For each row, check the vocabularies, then GET the scan's own list URL (netguard.board_url)
+       through fetch.fetch with Purpose.ATS_API: one anonymous, read-only GET per row, paced at
+       one second per host by the fetch layer, so the body checked is the body a scan reads.
     3. Classify: invalid_row (bad vocabulary or board name), duplicate_row (same ats and slug as
        an earlier row), fetch_failed (transient failure, a status other than 200 or 404, bad
-       JSON, an unexpected shape, or a stale cached copy), no_board (HTTP 404), empty_board
-       (zero postings), identity_mismatch (the board does not name the company, see
-       jobsearch.identity), else verified.
-    4. Write the verified rows, sorted by casefolded company then ats, with last_verified set
-       to the run date, to --out in the boards.json shape. Print one line per rejected row with
-       its reason and detail, and a final "verified N of M rows" line.
+       JSON, an unexpected shape, or a stale cached copy), too_large (the answer is over the
+       fetch layer's body cap), no_board (HTTP 404), empty_board (zero postings), no_name (no
+       company name in the seed, and none on a Greenhouse board), identity_mismatch (the board
+       does not name the company, see jobsearch.identity), else verified.
+    4. Write the verified rows, sorted by casefolded company, then ats, then id, with
+       last_verified set to the run date and countries read from the postings, to --out in the
+       boards.json shape (schema_version 2). Print one line per rejected row with its reason and
+       detail, one "<reason> <count>" line for each reason that occurred, and a final "verified
+       N of M rows" line. --extracts writes one line of outside text per board that answered with
+       postings (titles and the start of one description), for the tagging pass; it is data, not
+       instructions.
 
 Guardrails
     - Read-only, anonymous GETs to the four approved job-board hosts, never LinkedIn.
@@ -33,7 +40,7 @@ Guardrails
 
 QA checklist
     - Run it live on one row first (--only), then the whole seed.
-    - Check the summary: verified count between 90 and 120 for the shipped file.
+    - Check the per-reason counts against the build record of the run.
     - Run `uv run --frozen pytest -q tests/test_directory.py` and the export leak gate.
 
 Run: uv run --frozen python tools/build_directory.py --seed tools/directory_seed.json
@@ -44,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -51,12 +59,21 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from jobsearch import clock, directory, fetch, fsio, identity  # noqa: E402
+from jobsearch import clock, directory, fetch, fsio, identity, locations, sources  # noqa: E402
+from jobsearch.directory import BoardEntry  # noqa: E402
 from jobsearch.netguard import Purpose, UrlRefused, board_url  # noqa: E402
+from jobsearch.output import clean_text  # noqa: E402
 
 DEFAULT_SEED = Path(__file__).resolve().parent / "directory_seed.json"
 DEFAULT_OUT = directory.DIRECTORY_PATH
-SEED_FIELDS = ("company", "ats", "slug", "industry", "size", "stage")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SEED_FIELDS = ("company", "ats", "slug", "source", "industry", "size", "stage", "tag_basis",
+               "tagged_on")
+SOURCES = ("maintainer", "datakit457", "gilmetdinov")
+REASONS = ("invalid_row", "duplicate_row", "fetch_failed", "too_large", "no_board", "empty_board",
+           "no_name", "identity_mismatch")
+EXTRACT_TITLES = 5
+EXTRACT_CHARS = 300
 
 
 class SeedError(Exception):
@@ -81,14 +98,29 @@ def _check_row(row: object) -> str | None:
     extra = sorted(set(row) - set(SEED_FIELDS))
     if extra:
         return f"unknown field(s) {', '.join(extra)}"
-    for key in ("company", "slug"):
-        value = row.get(key)
-        if not isinstance(value, str) or not value.strip():
-            return f"{key} must be non-empty text"
-    for key, allowed in (("ats", directory.ATS_CHOICES), ("industry", directory.INDUSTRIES),
-                         ("size", directory.SIZES), ("stage", directory.STAGES)):
-        if row.get(key) not in allowed:
-            return f"{key} must be one of {', '.join(allowed)}"
+    if not isinstance(row.get("company"), str):
+        return "company must be text, empty when the list gives no name"
+    if not isinstance(row.get("slug"), str) or not row["slug"].strip():
+        return "slug must be non-empty text"
+    if row.get("ats") not in directory.ATS_CHOICES:
+        return f"ats must be one of {', '.join(directory.ATS_CHOICES)}"
+    source = row.get("source")
+    if (not isinstance(source, list) or not source or len(set(source)) != len(source)
+            or any(name not in SOURCES for name in source)):
+        return f"source must be a list of distinct names from {', '.join(SOURCES)}"
+    basis = row.get("tag_basis")
+    if (not isinstance(basis, dict) or set(basis) != {"industry", "size", "stage"}
+            or any(b not in directory.TAG_BASES for b in basis.values())):
+        return "tag_basis must name one basis for each of industry, size and stage, from " + \
+            ", ".join(directory.TAG_BASES)
+    for key, allowed in (("industry", directory.INDUSTRIES), ("size", directory.SIZES),
+                         ("stage", directory.STAGES)):
+        if row.get(key) is not None and row[key] not in allowed:
+            return f"{key} must be null or one of {', '.join(allowed)}"
+        if (row.get(key) is None) != (basis[key] == "none"):
+            return f"{key} is unknown exactly when its basis is none"
+    if not isinstance(row.get("tagged_on"), str) or not _DATE.fullmatch(row["tagged_on"]):
+        return "tagged_on must look like 2026-11-16"
     return None
 
 
@@ -104,48 +136,94 @@ def _postings(ats: str, payload: object) -> int | None:
     return len(jobs)
 
 
+def extract(postings: list) -> str:
+    """Outside text kept as data for the tagging pass: five titles and the start of one description."""
+    ordered = sorted(postings, key=lambda p: p.role_id)
+
+    def tidy(text: str) -> str:
+        return " ".join(clean_text(text).split())
+
+    parts = ["Titles: " + "; ".join(tidy(p.title) for p in ordered[:EXTRACT_TITLES])]
+    start = tidy(ordered[0].description_text)[:EXTRACT_CHARS] if ordered else ""
+    return ". ".join([parts[0], start]) if start else parts[0]
+
+
+def _countries(postings: list) -> list[str]:
+    """Sorted unique countries, or [] (unknown) when any posting has no place with a country.
+
+    Read the way the region filter reads a posting: an employer with a bare remote, a zone such
+    as EMEA, or no readable place could pass the user's region filter, so its countries stay
+    unknown.
+    """
+    found: set[str] = set()
+    for posting in postings:
+        places = locations.parse_locations(posting.locations)
+        if not places or any(place.country is None for place in places):
+            return []
+        found.update(place.country for place in places)
+    return sorted(found)
+
+
 def verify_row(row: dict, *, cache_dir: Path, today: str, refresh: bool = False,
-               transport: fetch.Transport | None = None) -> tuple[dict | None, str, str]:
-    """(entry, "verified", "") for a good row, else (None, reason, plain-English detail)."""
+               transport: fetch.Transport | None = None,
+               ) -> tuple[dict | None, str, str, str | None]:
+    """(entry, "verified", "", extract) for a good row, else (None, reason, detail, extract or None)."""
     ats, slug, company = row["ats"], row["slug"], row["company"]
     try:
-        url = board_url(ats, slug, lean=True)
+        url = board_url(ats, slug)
     except UrlRefused as err:
-        return None, "invalid_row", str(err)
+        return None, "invalid_row", str(err), None
     try:
         result = fetch.fetch(url, purpose=Purpose.ATS_API, cache_dir=cache_dir, refresh=refresh,
                              transport=transport)
         if result.status == 404:
-            return None, "no_board", "HTTP 404"
+            return None, "no_board", "HTTP 404", None
         if result.status != 200:
-            return None, "fetch_failed", f"HTTP {result.status}"
+            return None, "fetch_failed", f"HTTP {result.status}", None
         if result.stale:
-            return None, "fetch_failed", "only a stale cached copy was available"
+            return None, "fetch_failed", "only a stale cached copy was available", None
         payload = fetch.decode_json(result)
     except (fetch.FetchError, UrlRefused) as err:
-        return None, "fetch_failed", str(err)
+        if str(err) == fetch._TOO_LARGE:
+            return None, "too_large", "the answer is larger than the fetch layer accepts", None
+        return None, "fetch_failed", str(err), None
     count = _postings(ats, payload)
     if count is None:
-        return None, "fetch_failed", "the board answered with a shape this tool does not know"
+        return None, "fetch_failed", "the board answered with a shape this tool does not know", None
     if count == 0:
-        return None, "empty_board", "no open postings"
+        return None, "empty_board", "no open postings", None
+    try:
+        postings = sources.parse_board(
+            BoardEntry(company or slug, ats, slug, None, None, None), payload, result.fetched_at)
+    except (ValueError, fetch.FetchError):
+        return None, "fetch_failed", "the board answered with a shape this tool does not know", None
+    text = extract(postings) if postings else None
+    if not company and ats == "greenhouse":
+        company = next((j["company_name"].strip() for j in payload["jobs"]
+                        if isinstance(j.get("company_name"), str) and j["company_name"].strip()), "")
+    company = " ".join(clean_text(company).split())  # a name from a board is outside text
+    if not company:
+        return None, "no_name", "no company name in the list or on the board", text
     found = identity.identity_from_payload(ats, payload, company)
     if found is None:
-        return None, "identity_mismatch", "the board does not name this company"
+        return None, "identity_mismatch", "the board does not name this company", text
     return {
         "company": company, "ats": ats, "slug": slug, "industry": row["industry"],
-        "size": row["size"], "stage": row["stage"], "last_verified": today,
-        "identity": found, "postings_at_verify": count,
-    }, "verified", ""
+        "size": row["size"], "stage": row["stage"], "tag_basis": row["tag_basis"],
+        "tagged_on": row["tagged_on"], "countries": _countries(postings),
+        "last_verified": today, "identity": found, "postings_at_verify": count,
+    }, "verified", "", text
 
 
 def build(rows: list, *, cache_dir: Path, today: str, only: list[str] | None = None,
           refresh: bool = False, transport: fetch.Transport | None = None,
-          ) -> tuple[list[dict], list[tuple[str, str, str]], int]:
-    """(verified entries in output order, [(label, reason, detail)] rejections, rows considered)."""
+          ) -> tuple[list[dict], list[tuple[str, str, str]], int, list[dict]]:
+    """(verified entries in output order, rejections as (label, reason, detail), rows considered,
+    extracts as {key, company, extract})."""
     wanted = {name.casefold() for name in only} if only else None
     entries: list[dict] = []
     rejected: list[tuple[str, str, str]] = []
+    extracts: list[dict] = []
     seen: set[str] = set()
     considered = 0
     for index, row in enumerate(rows):
@@ -166,18 +244,21 @@ def build(rows: list, *, cache_dir: Path, today: str, only: list[str] | None = N
             rejected.append((label, "duplicate_row", "the same board appears earlier in the seed"))
             continue
         seen.add(key)
-        entry, reason, detail = verify_row(row, cache_dir=cache_dir, today=today, refresh=refresh,
-                                   transport=transport)
+        entry, reason, detail, text = verify_row(row, cache_dir=cache_dir, today=today,
+                                                 refresh=refresh, transport=transport)
+        if text is not None:
+            extracts.append({"key": key, "company": entry["company"] if entry else row["company"],
+                             "extract": text})
         if entry is None:
             rejected.append((label, reason, detail))
         else:
             entries.append(entry)
-    entries.sort(key=lambda e: (e["company"].casefold(), e["ats"]))
-    return entries, rejected, considered
+    entries.sort(key=lambda e: (e["company"].casefold(), e["ats"], e["slug"]))
+    return entries, rejected, considered, extracts
 
 
 def render(entries: list[dict], today: str) -> str:
-    document = {"schema_version": 1, "generated_on": today, "entries": entries}
+    document = {"schema_version": directory.SCHEMA_VERSION, "generated_on": today, "entries": entries}
     return json.dumps(document, ensure_ascii=False, indent=2) + "\n"
 
 
@@ -189,6 +270,8 @@ def main(argv: list[str] | None = None, *, transport: fetch.Transport | None = N
                         help="a scratch folder outside the repo for the response cache")
     parser.add_argument("--only", action="append", metavar="COMPANY",
                         help="verify only this company (repeatable); writes only those rows")
+    parser.add_argument("--extracts", type=Path,
+                        help="write one JSON line of outside text per board (a scratch path)")
     parser.add_argument("--refresh", action="store_true", help="bypass the response cache")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -200,13 +283,21 @@ def main(argv: list[str] | None = None, *, transport: fetch.Transport | None = N
         print(err, file=sys.stderr)
         return 2
     today = clock.today_iso()
-    entries, rejected, considered = build(
+    entries, rejected, considered, extracts = build(
         rows, cache_dir=args.cache_dir, today=today, only=args.only, refresh=args.refresh,
         transport=transport,
     )
     for label, reason, detail in rejected:
         print(f"rejected {label}: {reason} - {detail}")
+    for reason in REASONS:
+        count = sum(1 for _, found, _ in rejected if found == reason)
+        if count:
+            print(f"{reason} {count}")
     fsio.write_text_atomic(args.out, render(entries, today))
+    if args.extracts is not None:
+        lines = (json.dumps(item, ensure_ascii=False) + "\n"
+                 for item in sorted(extracts, key=lambda item: item["key"]))
+        fsio.write_text_atomic(args.extracts, "".join(lines))
     print(f"verified {len(entries)} of {considered} rows")
     return 0
 

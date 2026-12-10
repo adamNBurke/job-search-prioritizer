@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11.4"
 # dependencies = []
 # ///
 """Install the pre-commit and commit-msg leak-gate hooks into a development checkout.

@@ -19,8 +19,6 @@ Here is what happens to your pull request instead.
 3. It ships in the next point release, and the [CHANGELOG](CHANGELOG.md) entry for that release thanks you by your GitHub handle.
 4. I close the pull request with a comment that links to that release.
 
-A pull request closed with a link to a release means your change shipped.
-
 I maintain this in my spare time. No response time is promised, and a quiet pull request is not a rejected one.
 
 ## What a pull request must pass

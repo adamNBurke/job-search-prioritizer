@@ -3,37 +3,58 @@
     {
       "ats": "lever",
       "company": "Harbor Example",
+      "countries": [],
       "identity": "company_name",
       "industry": "education",
       "last_verified": "2026-11-17",
       "postings_at_verify": 7,
       "size": "201-1000",
       "slug": "harbor-example",
-      "stage": "growth"
+      "stage": "growth",
+      "tag_basis": {
+        "industry": "maintainer",
+        "size": "maintainer",
+        "stage": "maintainer"
+      },
+      "tagged_on": "2026-11-17"
     },
     {
       "ats": "ashby",
       "company": "Meridian Example",
+      "countries": [],
       "identity": "company_name",
       "industry": "media-entertainment",
       "last_verified": "2026-11-17",
       "postings_at_verify": 6,
       "size": "51-200",
       "slug": "meridian-example",
-      "stage": "growth"
+      "stage": "growth",
+      "tag_basis": {
+        "industry": "maintainer",
+        "size": "maintainer",
+        "stage": "maintainer"
+      },
+      "tagged_on": "2026-11-17"
     },
     {
       "ats": "greenhouse",
       "company": "Northwind Example",
+      "countries": [],
       "identity": "company_name",
       "industry": "healthcare",
       "last_verified": "2026-11-17",
       "postings_at_verify": 10,
       "size": "201-1000",
       "slug": "northwind-example",
-      "stage": "growth"
+      "stage": "growth",
+      "tag_basis": {
+        "industry": "maintainer",
+        "size": "maintainer",
+        "stage": "maintainer"
+      },
+      "tagged_on": "2026-11-17"
     }
   ],
   "generated_on": "2026-11-17",
-  "schema_version": 1
+  "schema_version": 2
 }

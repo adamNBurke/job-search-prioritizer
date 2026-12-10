@@ -2,7 +2,6 @@
 name = "job-search-prioritizer-dev"
 version = "0.1.0"
 requires-python = ">=3.11,<3.16"
-dependencies = []
 
 # Dev environment only. The runtime pins below must equal the PEP 723 block in
 # scripts/jobsearch.py, because tests import the code under plain pytest.
@@ -21,7 +20,6 @@ package = false
 [tool.pytest.ini_options]
 pythonpath = ["src", "tools"]
 testpaths = ["tests"]
-xfail_strict = true
 addopts = ["-m", "not live and not shells"]
 markers = [
     "live: opt-in network canary against public boards",

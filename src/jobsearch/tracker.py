@@ -269,7 +269,8 @@ def _tier_at_time(folder: Path, role_id: str) -> str | None:
         role = marks.load_ranked_role(folder, role_id)[2]
     except UserError:  # no ranked file yet
         return None
-    return str(role["tier"]) if role else None
+    tier = role.get("tier") if role else None
+    return tier if tier in ("A", "B", "C") else None
 
 
 def _real_day(on: str) -> date | None:

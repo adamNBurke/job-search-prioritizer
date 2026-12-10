@@ -23,14 +23,10 @@ NAME = "progress"
 HELP = "Show which step comes next."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     stage = progress.stage_of(folder)
-    step = progress.next_step(stage)
+    step = progress.NEXT_STEPS[stage]
     return Result(
         ok=True, command=NAME,
         data={"stage": stage, "step": progress.STAGES.index(stage) + 1,

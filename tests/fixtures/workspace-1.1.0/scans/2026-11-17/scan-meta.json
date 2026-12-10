@@ -1,0 +1,78 @@
+{
+  "boards": [
+    {
+      "ats": "lever",
+      "company": "Harbor Example",
+      "error": null,
+      "fetched": 7,
+      "from_cache": false,
+      "http_status": 200,
+      "industry": "education",
+      "kept": 2,
+      "key": "lever:harbor-example",
+      "size": "201-1000",
+      "slug": "harbor-example",
+      "stage": "growth",
+      "status": "ok"
+    },
+    {
+      "ats": "ashby",
+      "company": "Meridian Example",
+      "error": null,
+      "fetched": 6,
+      "from_cache": false,
+      "http_status": 200,
+      "industry": "media-entertainment",
+      "kept": 3,
+      "key": "ashby:meridian-example",
+      "size": "51-200",
+      "slug": "meridian-example",
+      "stage": "growth",
+      "status": "ok"
+    },
+    {
+      "ats": "greenhouse",
+      "company": "Northwind Example",
+      "error": null,
+      "fetched": 10,
+      "from_cache": true,
+      "http_status": 200,
+      "industry": "healthcare",
+      "kept": 3,
+      "key": "greenhouse:northwind-example",
+      "size": "201-1000",
+      "slug": "northwind-example",
+      "stage": "growth",
+      "status": "ok"
+    }
+  ],
+  "closed_roles": [],
+  "criteria_version": "1.1",
+  "new_roles": [
+    {
+      "company": "Northwind Example",
+      "role_id": "greenhouse:northwind-example:4100001",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Northwind Example",
+      "role_id": "greenhouse:northwind-example:4100009",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Northwind Example",
+      "role_id": "greenhouse:northwind-example:4100003",
+      "title": "Program Manager"
+    }
+  ],
+  "reopened_roles": [],
+  "reposted_roles": [],
+  "scan_date": "2026-11-17",
+  "schema_version": 1,
+  "totals": {
+    "duplicates_merged": 1,
+    "fetched": 23,
+    "kept": 8,
+    "title_gate_dropped": 14
+  }
+}

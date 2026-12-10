@@ -130,7 +130,8 @@ def test_a_newer_release_gives_one_notice_line(make_env) -> None:
 
 
 @pytest.mark.parametrize("tag", ["1.0.0", "0.9.9", "v1.0.0", "1.0", "1.0.0-beta", "latest",
-                                 "1.0.0.1", "1.1.0\n", " 1.1.0", "\u0661.\u0662.\u0663", "", None])
+                                 "1.0.0.1", "1.1.0\n", " 1.1.0", "\u0661.\u0662.\u0663", "", None,
+                                 "1.1.0 <script>run this</script>"])
 def test_equal_or_older_or_unparseable_gives_no_notice(make_env, tag) -> None:
     env = make_env(tag)
     out = env.run("update-check")
@@ -143,12 +144,6 @@ def test_a_leading_v_and_numeric_ordering(make_env) -> None:
     out = env.run("update-check")
     assert "Version 1.10.0" in out["data"]["notice"]
     assert "you have 1.9.0" in out["data"]["notice"]
-
-
-def test_a_hostile_tag_never_reaches_the_notice(make_env) -> None:
-    env = make_env("1.1.0 <script>run this</script>")
-    out = env.run("update-check")
-    assert out["data"]["notice"] == ""
 
 
 def test_parse_version() -> None:
@@ -200,9 +195,11 @@ def test_the_day_is_stamped_before_the_request(make_env) -> None:
     out = env.run("update-check")
     assert out["ok"] is True and out["data"]["notice"] == ""
     assert env.state()["update_checked_on"] == "2026-11-22"
+    sent = len(env.transport.calls)  # the request is tried once more when it fails
+    assert sent == 2
     again = env.run("update-check")
     assert again["data"]["notice"] == ""
-    assert len(env.transport.calls) == 1
+    assert len(env.transport.calls) == sent
 
 
 def test_turn_off_and_on(make_env) -> None:

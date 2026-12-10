@@ -68,17 +68,19 @@ def ats_keysets() -> dict:
 
 
 def board(ats: str = "greenhouse", slug: str = "acme-robotics", company: str = "Acme Robotics") -> dict:
-    """One directory entry, the nine keys directory.load_directory requires."""
+    """One directory entry, the twelve keys directory.load_directory requires."""
     return {
         "company": company, "ats": ats, "slug": slug,
         "industry": "manufacturing-hardware", "size": "51-200", "stage": "growth",
+        "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+        "tagged_on": "2026-11-17", "countries": [],
         "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 4,
     }
 
 
 def write_directory(path: Path, entries: list[dict]) -> None:
     path.write_text(json.dumps(
-        {"schema_version": 1, "generated_on": "2026-11-17", "entries": entries}), encoding="utf-8")
+        {"schema_version": 2, "generated_on": "2026-11-17", "entries": entries}), encoding="utf-8")
 
 
 class Transport:

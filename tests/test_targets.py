@@ -30,7 +30,8 @@ GH_LIST = (FIXTURES / "greenhouse_list.json").read_bytes()
 DIRECTORY_BOARD = {
     "company": "Gamma Foods", "ats": "greenhouse", "slug": "gamma-foods",
     "industry": "consumer", "size": "51-200", "stage": "growth",
-    "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 4,
+    "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+    "tagged_on": "2026-11-17", "countries": [], "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 4,
 }
 GH_URL = "https://boards-api.greenhouse.io/v1/boards/acme-robotics/jobs"
 
@@ -259,7 +260,7 @@ def test_a_board_that_cannot_be_reached_is_reported_and_retried_next_run(env, mo
     monkeypatch.setattr(fetch, "_default_transport", refuse)
     write_targets(env, [{"name": "Acme Robotics"}])
     out = run_cli(env, "targets-resolve")
-    assert env.transport.calls == [lean("greenhouse", "acmerobotics")]  # probing stopped
+    assert env.transport.calls == [lean("greenhouse", "acmerobotics")] * 2  # tried once more, then probing stopped
     reason = local_boards(env)["acme robotics"]["reason"]
     assert reason == "Could not reach boards-api.greenhouse.io; try again later."
     assert out["counts"]["unresolved"] == 1

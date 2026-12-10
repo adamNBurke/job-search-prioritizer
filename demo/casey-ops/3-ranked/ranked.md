@@ -50,12 +50,12 @@ Keep in view; low priority
 
 ## Funnel
 
-23 scanned, 1 pasted, 6 passed filters, 1 A, 1 B, 4 C
+23 scanned, 1 pasted, 5 passed filters, 1 A, 1 B, 3 C
 
 Top reasons roles were filtered out:
-- Title outside your approved families: 14
-- Work arrangement: 2
-- Pay: 1
+- Title outside your approved families: 14 postings
+- Work arrangement: 2 postings
+- Pay: 1 posting
 
 ## Send to career-ops
 

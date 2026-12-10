@@ -24,7 +24,7 @@ job-search-prioritizer is a [Claude Code](https://code.claude.com/docs) plugin f
   a cover letter, at least 80% your own words (optional)
 ```
 
-Every scan and rank also writes `board.html` in your data folder, a page of your tier A and B roles with what is new marked and listed first, and a tracker that holds each role you have given a status. To give a role a status (saved, applied, interviewing, rejected or archived), tell Claude, for example "I applied to the Operations Manager role at Acme", and the [track skill](skills/track/SKILL.md) records it with the date. It opens in your browser when something is new. A rerun is the [scan skill](skills/scan/SKILL.md) again, and its results open with the new roles. To open it again without a scan, ask Claude to open your board.
+Every scan and rank also writes `board.html` in your data folder, a page of your tier A and B roles with what is new marked and listed first, and a tracker that holds each role you have given a status. To give a role a status (saved, applied, interviewing, rejected or archived), tell Claude, for example "I applied to the Operations Manager role at Acme", and the [track skill](skills/track/SKILL.md) records it with the date. The board opens in your browser when something is new. A rerun is the [scan skill](skills/scan/SKILL.md) again: it opens the board of your last scan first, so you have a list to read while it scans, and its results open with the new roles. To open it again without a scan, ask Claude to open your board.
 
 The board for Casey, the fictional job seeker in the [demo](demo/casey-ops/):
 
@@ -44,6 +44,30 @@ That is the point of prioritization. Collect roles from as many places as possib
 
 It reads the public job boards that companies host on [Greenhouse](https://www.greenhouse.com/), [Lever](https://www.lever.co/) and [Ashby](https://www.ashbyhq.com/). Those boards skew toward technology and mid-market companies. Large enterprises, hospitals and government agencies rarely use them, so a search aimed at those employers will find less. You can add the companies you care about by name, and you can paste any posting the scan missed, as text or as a link. It does not claim to cover every white-collar job.
 
+The starter directory holds 975 employers on these three systems, each checked live on 2026-12-08. Claude tagged each one's industry, size and stage. The 117 employers of the first directory carry the approximate tags they were given when it was built, and the other 858 were tagged on 2026-12-08 from the list each came from, the employer's own job board and what is publicly known. A tag that nothing supports is left unknown. An employer whose industry is unknown is scanned only for a search that names no industry. Employers in the directory, by industry:
+
+| Industry | Employers |
+| --- | ---: |
+| software | 296 |
+| fintech | 138 |
+| healthcare | 105 |
+| biotech | 18 |
+| education | 24 |
+| ecommerce-retail | 25 |
+| consumer | 27 |
+| media-entertainment | 22 |
+| marketing-adtech | 38 |
+| logistics-transportation | 24 |
+| manufacturing-hardware | 55 |
+| energy-climate | 23 |
+| security | 40 |
+| hr-workplace | 36 |
+| real-estate-construction | 24 |
+| travel-hospitality | 15 |
+| professional-services | 42 |
+| nonprofit-public | 14 |
+| not known | 9 |
+
 ## See a full run
 
 A full run on a fictional job seeker, Casey, lives in the folder [`demo/casey-ops/`](demo/casey-ops/). It shows the interview answers, the ranked list, the results board and a cover letter in which at least 80% of the words are Casey's own (the check counted 7 of 348 body words as changed, plus 1 join), with nothing real in it.
@@ -62,7 +86,7 @@ More pictures of the tool on Casey's fictional data. The first and the last are 
 
 ## What you need
 
-- Claude Code, with a Claude account that can use it. Start at the [Claude Code docs](https://code.claude.com/docs).
+- Claude Code, with a Claude account that can use it. Start at the [Claude Code docs](https://code.claude.com/docs). If its installer says its folder is not in your PATH, run the lines it prints for that, or a new terminal window will not find `claude`.
 - [uv](https://docs.astral.sh/uv/), a small tool that installs Python and the packages this plugin needs. If you do not have it:
   - On macOS or Linux, run `curl -LsSf https://astral.sh/uv/install.sh | sh`
   - On Windows, in PowerShell, run `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
@@ -77,8 +101,8 @@ The first run downloads Python and three packages ([requests](https://pypi.org/p
 
 ## Install
 
-1. Make a new folder with any name you like, such as `job-search`, and [open Claude Code in it](https://code.claude.com/docs/en/quickstart).
-2. Run these two commands there:
+1. Make a new folder with any name you like, such as `job-search`, and [open Claude Code in it](https://code.claude.com/docs/en/quickstart). Claude Code then asks whether you trust the folder. The marked answer is "No, exit", which closes Claude Code, so choose "Yes, I trust this folder".
+2. Run these two commands there. The second one opens a list of places to install the plugin, and "Install for you (user scope)" is already marked, so press Enter on it:
 
 ```text
 /plugin marketplace add adamNBurke/job-search-prioritizer
@@ -99,7 +123,7 @@ Claude Code does not update a plugin from a third-party marketplace on its own u
 
 Without auto-update you get new versions when you run `/plugin marketplace update job-search-prioritizer`. You receive a new copy only when a new version is released.
 
-New features arrive in point releases. The latest is a status for each role (saved, applied, interviewing and so on) that you set by talking to Claude.
+New features arrive in point releases.
 
 ## What it will not do
 
@@ -113,11 +137,9 @@ The only network calls it makes are these:
 - A link you paste yourself, when you ask it to read that posting.
 - One check a day for a newer release, sent to GitHub. It carries nothing about you. You can turn it off by asking Claude to turn off update checks.
 
-Your resume, answers and ranked lists stay in your own folder.
-
 ## Cover letters in your own words
 
-The [letter skill](skills/letter/SKILL.md) (`/job-search-prioritizer:letter`) starts from a ranked role. It tells you first why the letter stays mostly in your words. Hiring managers read many letters an AI wrote, they all sound alike, and original words stand out. It asks you pointed questions about your own experience, and you answer in your own words. It suggests a greeting, a sign-off with the name, phone and email from your resume, and which story to open with, and you pick. It then cuts, reorders and tightens your answers. At least 80% of the letter body is your own words, and the skill is told never to add a fact about you that you did not give.
+The [letter skill](skills/letter/SKILL.md) (`/job-search-prioritizer:letter`) starts from a ranked role. It tells you first why the letter stays mostly in your words. Hiring managers read many letters an AI wrote, they all sound alike, and original words stand out. It asks you pointed questions about your own experience, and you answer in your own words. It suggests a greeting, a sign-off with the name, phone and email from your resume, and which story to open with, and you pick. It then cuts, reorders and tightens your answers. At least 80% of the letter body is your own words, and the skill is told never to add a fact about you that you did not give. The check tells words apart by the spaces and punctuation between them, so it works for a letter in English or another language written that way, and not for one in a script that puts no spaces between words, such as Chinese or Japanese.
 
 Two checks back this up, and both are code, not a promise from the model:
 
@@ -132,10 +154,15 @@ Each ranked list ends with a Send to career-ops block: your tier A roles as line
 
 ## Claude usage
 
-Measured on 2026-11-24 with Claude Code 2.1.331 and Claude Opus 5.5, on a Claude subscription. The dollar figures are the estimated cost that Claude Code's [`/usage` screen](https://code.claude.com/docs/en/costs) shows. On a Claude subscription you are not billed these amounts, so read them as a guide to how much of your plan's usage a run takes.
+The run and letter figures below were measured on 2026-11-24 with Claude Code 2.1.331 and Claude Opus 5.5, on a Claude subscription, and their dollar figures are the estimated cost that Claude Code's [`/usage` screen](https://code.claude.com/docs/en/costs) shows. On a Claude subscription you are not billed any dollar figure in this section, so read each as a guide to how much of your plan's usage a run takes.
 
 - One full `start` run, from the resume to a ranked list on live job boards, took $2.89, 63 requests and 5m 5s of API time.
 - One cover letter took $1.20 to $1.42 across two measured runs, 21 to 30 requests and 1m 56s to 2m 31s of API time. The lower figure reused answers from the earlier run.
+
+The scan figures for 1.2.0 were measured on 2026-12-09 with Claude Code 2.1.341 and Claude Opus 5.5, and those for 1.1.0 on 2026-12-08 with Claude Code 2.1.339 and Claude Opus 5.5, on Casey, the demo's fictional job seeker, against live job boards. The time is the scan reading the job boards. The dollar figure and the API time come from the result record Claude Code writes at the end of a run, its own estimate, not from the `/usage` screen, and the requests are counted from the run's transcript; they cover reading the tier A and B roles and ranking the list after that scan. 1.1.0 read all 119 of its job boards each time. For Casey, 936 of the 975 boards in 1.2.0's directory were in the search; the other 39 belong to employers outside Casey's countries. A scan reads boards for about two and a half minutes at most and leaves the ones it did not get to for the next scan. The first scan read 224 boards, could not reach 6 and left 706 for the next scan; the second read 230, could not reach 5 and left 701.
+
+- A first scan: 1.2.0 read job boards for 2m 32s, then took $1.44, 18 requests and 2m 31s of API time. 1.1.0 read for 1m 17s, then took $1.82, 17 requests and 3m 19s of API time.
+- A second scan, after the saved board answers expired: 1.2.0 read job boards for 2m 32s, then took $1.05, 13 requests and 1m 31s of API time. 1.1.0 read for 1m 56s, then took $0.73, 5 requests and 1m 33s of API time.
 
 Your numbers will differ with the size of your search and with your own Claude Code setup, because every request re-reads the system prompt, the tools and any connected [MCP servers](https://code.claude.com/docs/en/mcp).
 
@@ -147,7 +174,7 @@ What was counted is the demo workspace (Casey's fictional search, with 3 job boa
 |-------|---------------------------:|---------------------:|--------------------:|
 | Skill list, every session | 325 | 255 | 305 |
 | `start` | 6,175 | 29,852 | 12,829 |
-| `scan` | 2,800 | 4,806 | 4,547 |
+| `scan` | 2,975 | 4,806 | 4,547 |
 | `review` | 1,325 | 5,259 | 3,868 |
 | `letter` | 2,275 | 5,778 | 3,459 |
 | `feedback` | 800 | 730 | 734 |

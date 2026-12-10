@@ -4,9 +4,8 @@ Purpose: a returning user must land back at the right step of the one-sitting fl
 the answer must come from code reading files, never from the agent's memory of a past session.
 Logic: STAGES names the stage a folder is in, which is the first step whose file is missing, in
 the order resume, answers, criteria, title families, scan, calibration, ranking. stage_of walks
-that order and returns the first missing one, or "ranked" when none is. next_step gives the
-one-sentence instruction for a stage. Every check is "does the file exist and parse": nothing in
-a file is executed, followed or trusted beyond its shape.
+that order and returns the first missing one, or "ranked" when none is. Every check is "does the
+file exist and parse": nothing in a file is executed, followed or trusted beyond its shape.
 Guardrails: a file that exists but does not parse (hand-edited, half-written) counts as missing
 for its stage and never raises. Calibration only counts when it was saved for the current
 criteria_version, and a ranked file only counts when it is for the newest scan's date. No
@@ -39,10 +38,6 @@ NEXT_STEPS: dict[str, str] = {
 
 
 STAGES = tuple(NEXT_STEPS)  # dict order is the stage order
-
-
-def next_step(stage: str) -> str:
-    return NEXT_STEPS[stage]
 
 
 def _json_object(path: Path) -> dict | None:

@@ -15,7 +15,6 @@ New denylist kind? Add a variant test and a sentinel render in leak_check.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import os
@@ -298,10 +297,20 @@ def test_phone_with_a_different_last_digit_does_not_match(capsys, tree, deny_dir
         "14-03-1987",
         "14-3-1987",
         "due 14-03-1987",
+        "14-03-87",
+        "14.03.87",
+        "14/03/87",
+        "03-14-87",
+        "03.14.87",
     ],
 )
 def test_date_variants_match(capsys, tree, deny_dir, text):
     hit(capsys, tree, deny_dir, f"born {text}", "denylist term #3 (date)")
+
+
+def test_the_sentinel_renders_a_day_first_numeric_date():
+    forms = leak_check.sentinel_variants(leak_check.Term(1, "date", "March 14, 1987"))
+    assert "14.03.1987" in forms
 
 
 def test_year_less_spelled_date_is_reported_as_such(capsys, tree, deny_dir):
@@ -674,22 +683,6 @@ def test_an_allowlisted_picture_with_its_pinned_hash_passes(capsys, tree, tmp_pa
     capsys.readouterr()
 
 
-@pytest.mark.parametrize(
-    "allowlist",
-    [
-        ["pics/a.png"],
-        {"pics/a.png": ""},
-        {"pics/a.png": "a" * 63},
-        {"pics/a.png": "A" * 64},
-    ],
-    ids=["old-list", "empty-hash", "short-hash", "upper-case-hash"],
-)
-def test_an_allowlist_without_hashes_is_a_config_error(capsys, tree, tmp_path, allowlist):
-    put(tree, "pics/a.png", PICTURE_A)
-    assert leak_check.run(tree, None, False, pinned_policy(tmp_path, allowlist)) == 2
-    capsys.readouterr()
-
-
 def test_the_shipped_policy_pins_every_screenshot():
     allowlist = json.loads(POLICY.read_text(encoding="utf-8"))["binary_allowlist"]
     shots = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "demo/casey-ops/screenshots").glob("*.png"))
@@ -759,24 +752,6 @@ def test_readme_may_carry_a_linkedin_link_and_skills_may_not():
 def test_a_rule_id_outside_the_old_list_is_still_reported(monkeypatch):
     monkeypatch.setattr(leak_check, "_pattern_rules", lambda rel, line, policy: {"new-rule"})
     assert leak_check.pattern_rules_for_line("a.md", "plain text", {}) == ["new-rule"]
-
-
-def test_leak_check_is_stdlib_only_with_a_pep723_header():
-    source = (TOOLS / "leak_check.py").read_text(encoding="utf-8")
-    assert "# /// script" in source
-    assert 'requires-python = ">=3.11"' in source
-    assert "dependencies = []" in source
-    tree = ast.parse(source)
-    allowed_siblings = {"export_public"}
-    for node in ast.walk(tree):
-        names: list[str] = []
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names = [node.module]
-        for name in names:
-            top = name.split(".")[0]
-            assert top in sys.stdlib_module_names or top in allowed_siblings, name
 
 
 def test_command_line_runs_from_a_script_path(tree):

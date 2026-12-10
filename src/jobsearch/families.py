@@ -104,6 +104,11 @@ def _term_pattern(term: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
 
 
+def _word_patterns(words: list) -> list[tuple[str, re.Pattern[str]]]:
+    """Each word with its whole-word pattern; a word that makes no pattern is left out."""
+    return [(str(w), p) for w in words if (p := _term_pattern(str(w))) is not None]
+
+
 def _regex_pattern(source: object, family_label: str) -> re.Pattern[str]:
     if not isinstance(source, str) or len(source) > REGEX_MAX_LENGTH:
         raise UserError(
@@ -133,22 +138,14 @@ def compile_families(criteria: dict) -> CompiledFamilies:
         for source in family.get("regex", []):
             patterns.append(_regex_pattern(source, label))
             words.append(0)  # a pattern never outranks a specific term
-        family_excludes: list[tuple[str, re.Pattern[str]]] = []
-        for word in family.get("exclude", []):
-            word_pattern = _term_pattern(str(word))
-            if word_pattern is not None:
-                family_excludes.append((str(word), word_pattern))
+        family_excludes = _word_patterns(family.get("exclude", []))
         families.append(CompiledFamily(
             family_id=str(family["id"]), label=label, rung=int(family["rung"]),
             patterns=tuple(patterns), term_words=tuple(words),
             excludes=tuple(family_excludes),
         ))
-    excludes: list[tuple[str, re.Pattern[str]]] = []
-    for group in title.get("exclude", []):
-        for term in group.get("terms", []):
-            pattern = _term_pattern(str(term))
-            if pattern is not None:
-                excludes.append((str(term), pattern))
+    excludes = [pair for group in title.get("exclude", [])
+                for pair in _word_patterns(group.get("terms", []))]
     return CompiledFamilies(families=tuple(families), excludes=tuple(excludes))
 
 
@@ -195,10 +192,10 @@ def function_excluded(title: str, compiled: CompiledFamilies) -> tuple[str, str]
 
 
 def word_is_matchable(word: str) -> bool:
-    """True when the word holds a letter or digit the matcher can find in a title.
+    """True when the word holds a character that is not a separator (space, hyphen or slash).
 
-    A word such as "-" or "/" has none: the compiler would drop it without a message, so the
-    validators refuse it instead.
+    A word such as "-" or "/" is only separators: the compiler would drop it without a message,
+    so the validators refuse it instead. A word such as "&" passes and matches that character.
     """
     return _term_pattern(word) is not None
 

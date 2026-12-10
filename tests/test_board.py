@@ -226,6 +226,26 @@ def test_a_first_scan_marks_nothing_and_says_so(tmp_path):
     assert all("new" not in text for text in tier_counts(page))
 
 
+def test_a_second_scan_of_the_date_labels_and_counts_only_what_the_earlier_scan_had_not_found(tmp_path):
+    items = [fresh(role("a1", 90, company="One")), fresh(role("a2", 80, company="Two")),
+             fresh(role("b1", 60, company="Three"))]
+    scan = dataclasses.replace(rank_input(items), seen_today=frozenset({"a2"}))
+    page = parse(board.render_board(tmp_path, scan, items, criteria()))
+    assert page.text_of(page.find("p", "scan")[0]) == (
+        "Scan of 2026-11-17. 2 new since your earlier scan on 2026-11-17.")
+    assert tier_counts(page) == ["2 roles, 1 new", "1 role, 1 new"]
+    assert len(page.find("span", "fresh")) == 2 and len(page.find("p", "new")) == 4
+
+
+def test_a_second_scan_of_the_date_with_nothing_new_says_so_and_marks_nothing(tmp_path):
+    item = fresh(role("a1", 90))
+    scan = dataclasses.replace(rank_input([item]), seen_today=frozenset({"a1"}))
+    page = parse(board.render_board(tmp_path, scan, [item], criteria()))
+    assert page.text_of(page.find("p", "scan")[0]) == (
+        "Scan of 2026-11-17. Nothing new since your earlier scan on 2026-11-17.")
+    assert page.find("p", "new") == [] and page.find("span", "fresh") == []
+
+
 def test_nothing_new_is_said_once_and_marks_nothing(tmp_path):
     page = parse(render(tmp_path, [role("a1", 90), role("b1", 60)]))
     assert page.text_of(page.find("p", "scan")[0]) == (
@@ -281,6 +301,14 @@ def test_the_scan_and_previous_dates_are_escaped_on_the_scan_line(tmp_path, prev
     scan = dataclasses.replace(rank_input([item]), scan_date=SCAN)
     page = parse(board.render_board(tmp_path, scan, [item], criteria()))
     assert page.text_of(page.find("p", "scan")[0]) == f"Scan of {SCAN}. {tail}"
+
+
+def test_the_scan_date_is_escaped_on_the_same_date_scan_line(tmp_path):
+    item = dataclasses.replace(role("a1", 90), first_seen=SCAN)
+    scan = dataclasses.replace(rank_input([item]), scan_date=SCAN, seen_today=frozenset())
+    page = parse(board.render_board(tmp_path, scan, [item], criteria()))
+    assert page.text_of(page.find("p", "scan")[0]) == (
+        f"Scan of {SCAN}. 1 new since your earlier scan on {SCAN}.")
 
 
 def test_text_is_escaped_once_and_hidden_characters_are_removed(tmp_path):
@@ -693,7 +721,7 @@ RAIL_NOTE = 'A role with a status shows here, not in the list. Tell Claude "save
 
 
 def card_of(page: Page, item) -> dict:
-    return [e for e in page.find("li", "card") if e["attrs"]["id"] == board._entry_id(item)][0]
+    return [e for e in page.find("li", "card") if e["attrs"]["id"] == board._hash_id(item.role_id)][0]
 
 
 def lane_of(page: Page, word: str) -> dict:
@@ -717,7 +745,7 @@ def test_a_role_with_a_status_leaves_the_list_and_is_a_card_that_opens_its_detai
     assert page.text_of([e for e in page.find("p", "status") if e["parent"] is detail][0]) == "Applied on 2026-11-12."
     # the role is in one place only: its id is on the page once, and no section lists it
     sections = [e for e in page.find("section") if e["attrs"]["class"].startswith("sec ")]
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(open_)]
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(open_.role_id)]
     assert not any(_inside(card, sec) for sec in sections)
     assert page.text_of(sections[0]).startswith("Tier A 1 role")
 
@@ -785,25 +813,15 @@ def test_each_lane_orders_its_cards_and_a_tie_keeps_the_boards_order(tmp_path):
     assert order["Rejected"] == ["Co j2", "Co j3", "Co j1"]  # newest first; the tie by board order
 
 
-def test_the_rejected_lane_with_roles_is_a_closed_fold_that_holds_only_its_summary(tmp_path):
+def test_the_rejected_lane_with_roles_is_a_closed_fold_over_its_cards(tmp_path):
     rejected = role("j1", 80, company="Jay")
     track(tmp_path, "j1", "rejected")
     page = parse(render(tmp_path, [rejected, role("a1", 90)]))
     lane = lane_of(page, "Rejected")
     fold = page.find("details", "fold")[0]
-    assert "open" not in fold["attrs"] and fold["parent"] is lane
-    assert [e["tag"] for e in page.elements if e.get("parent") is fold] == ["summary"]
-    summary = [e for e in page.elements if e.get("parent") is fold][0]
-    assert [e["tag"] for e in page.elements if e.get("parent") is summary] == ["h3"]
-    assert [e["tag"] for e in page.elements if e.get("parent") is lane] == ["details", "ol"]
     cards = [e for e in page.elements if e.get("parent") is lane][1]
     assert cards["attrs"]["class"] == "cards" and card_of(page, rejected)["parent"] is cards
     assert page.text_of(fold) == "Rejected 1"
-    for detail in page.find("article", "detail"):  # no detail is inside any fold or note
-        node = detail
-        while "parent" in node:
-            node = node["parent"]
-            assert node["tag"] != "details"
 
 
 def test_every_lane_with_cards_is_a_fold_and_only_rejected_starts_folded(tmp_path):
@@ -847,24 +865,11 @@ def test_the_rail_foot_counts_archived_roles_once_per_chain_singular_plural_and_
     archive(tmp_path, "a1")
     page = parse(render(tmp_path, items))
     assert [page.text_of(e) for e in page.find("p", "rail-foot")] == ["1 archived role is left off this page."]
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(items[1])]  # off the list, not a card
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(items[1].role_id)]  # off the list, not a card
     assert page.find("li", "card") == [] and page.find("p", "rail-note") == []
     archive(tmp_path, "gone", "a2")  # one role whose posting is not in this scan, and one that is
     page = parse(render(tmp_path, items))
     assert [page.text_of(e) for e in page.find("p", "rail-foot")] == ["3 archived roles are left off this page."]
-
-
-def test_a_chain_of_reposts_is_one_archived_role(tmp_path):
-    first = role("a1", 90, company="Alpha")
-    again = dataclasses.replace(role("a2", 85, company="Alpha"), repost_of="a1")
-    records = {rid: roles_store.RoleRecord(rid, "k", "Alpha", "Engineer", None, DATE, DATE, "open",
-                                           repost_of=prior)
-               for rid, prior in (("a1", None), ("a2", "a1"))}
-    roles_store.save_roles(tmp_path, records)
-    archive(tmp_path, "a1", "a2")
-    page = parse(render(tmp_path, [first, again]))
-    assert [page.text_of(e) for e in page.find("p", "rail-foot")] == ["1 archived role is left off this page."]
-    assert entries(page) == [] and page.find("li", "card") == []
 
 
 def test_two_archived_postings_of_one_job_are_one_archived_role(tmp_path):
@@ -902,7 +907,7 @@ def test_a_tier_whose_only_roles_are_archived_says_so(tmp_path, tier, archived, 
     page = parse(render(tmp_path, items))
     assert page.text_of(page.find("section", f"sec-{tier.lower()}")[0]) == (
         f"Tier {tier} 0 rolesEvery tier {tier} role in this scan is archived.")
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(next(r for r in items if r.role_id == kept))]
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(next(r for r in items if r.role_id == kept).role_id)]
     assert [page.text_of(e) for e in page.find("p", "rail-foot")] == ["1 archived role is left off this page."]
 
 
@@ -914,7 +919,7 @@ def test_a_tier_of_tracked_and_archived_roles_says_both(tmp_path):
     assert page.text_of(page.find("section", "sec-a")[0]) == (
         "Tier A 0 rolesEvery tier A role in this scan is in the tracker or archived.")
     assert len(page.find("li", "card")) == 1 and "Alpha" in page.text_of(lane_of(page, "Saved"))
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(items[2])]
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(items[2].role_id)]
 
 
 def test_a_card_holds_no_status_word_and_no_sentence_repeats_in_a_detail_or_the_rail(tmp_path):
@@ -1031,7 +1036,7 @@ def test_an_applied_role_whose_posting_closed_keeps_its_card_and_opens_the_role_
         "Score" + "91 of 100" + "As last ranked, on 2026-11-10."]
     assert not [e for e in page.find("dd", "pts") if _inside(e, detail) and "of 100" not in page.text_of(e)]
     assert "Last seen open" not in page.text_of(detail)
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(other)]  # in the rail, not the list
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(other.role_id)]  # in the rail, not the list
 
 
 @pytest.mark.parametrize("status", ["applied", "saved", "rejected"])
@@ -1080,7 +1085,7 @@ def test_a_tracked_role_with_no_history_record_or_a_repost_of_a_ranked_role_adds
                  record_of("a3", company="Alpha", repost_of="a1"))
     track(tmp_path, "a1", "applied", "2026-11-05")
     page = parse(render(tmp_path, [again]))
-    assert len(page.find("li", "card")) == 1 and page.find("li", "card")[0]["attrs"]["id"] == board._entry_id(again)
+    assert len(page.find("li", "card")) == 1 and page.find("li", "card")[0]["attrs"]["id"] == board._hash_id(again.role_id)
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -1097,7 +1102,7 @@ def test_a_saved_or_rejected_role_this_scan_does_not_rank_keeps_its_card_in_its_
     page = parse(render(tmp_path, [ranked]))
     assert (tmp_path / "feedback" / "tracker.jsonl").read_bytes() == before  # the page only reads
     cards = [e for e in page.find("li", "card") if _inside(e, lane_of(page, lane))]
-    assert [e["attrs"]["id"] for e in cards] == [board._entry_id(ranked), board._hash_id("g1")]
+    assert [e["attrs"]["id"] for e in cards] == [board._hash_id(ranked.role_id), board._hash_id("g1")]
     assert len(page.find("li", "card")) == 2
     card = card_by_id(page, "g1")
     assert in_card(page, card, "span", "card-meta") == ["Tier A, score 91"]
@@ -1124,7 +1129,7 @@ def test_a_closed_posting_whose_job_is_open_and_ranked_has_no_card_and_its_statu
         tmp_path, status, lane):
     twin, page = closed_role_with_open_twin(tmp_path, status)
     cards = page.find("li", "card")
-    assert [e["attrs"]["id"] for e in cards] == [board._entry_id(twin)] and _inside(cards[0], lane_of(page, lane))
+    assert [e["attrs"]["id"] for e in cards] == [board._hash_id(twin.role_id)] and _inside(cards[0], lane_of(page, lane))
     assert entries(page) == [] and not [e for e in page.elements if e["attrs"].get("id") == board._hash_id("g1")]
     place = [e for e in page.find("p", "status") if _inside(e, detail_of(page, cards[0]))][0]
     assert page.text_of(place).startswith(f"{status.capitalize()} on 2026-11-05.")
@@ -1133,7 +1138,7 @@ def test_a_closed_posting_whose_job_is_open_and_ranked_has_no_card_and_its_statu
 def test_a_rejected_job_whose_open_posting_this_scan_ranks_has_no_card(tmp_path):
     twin, page = closed_role_with_open_twin(tmp_path, "rejected")
     assert page.find("li", "card") == []
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(twin)]
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(twin.role_id)]
     assert status_text(page, twin) == (
         "You marked it rejected on 2026-11-05. No status yet. Tell Claude when you save it or apply.")
     assert [page.text_of(e) for e in page.find("span", "lead") if _inside(e, entries(page)[0])] == [
@@ -1148,7 +1153,7 @@ def test_a_rejection_set_on_the_ranked_posting_itself_keeps_its_card(tmp_path):
     twin = role("g2", 90, company="Gamma", title="Chief of Staff")
     page = parse(render(tmp_path, [twin]))
     cards = page.find("li", "card")
-    assert [e["attrs"]["id"] for e in cards] == [board._entry_id(twin)] and _inside(cards[0], lane_of(page, "Rejected"))
+    assert [e["attrs"]["id"] for e in cards] == [board._hash_id(twin.role_id)] and _inside(cards[0], lane_of(page, "Rejected"))
     assert entries(page) == []
 
 
@@ -1176,7 +1181,7 @@ def test_a_saved_job_retitled_after_it_was_reposted_and_ranked_is_one_saved_card
     item = repost("b", "z", company="Gamma", title="New Analyst")
     page = parse(render(tmp_path, [item]))
     cards = page.find("li", "card")
-    assert [e["attrs"]["id"] for e in cards] == [board._entry_id(item)] and _inside(cards[0], lane_of(page, "Saved"))
+    assert [e["attrs"]["id"] for e in cards] == [board._hash_id(item.role_id)] and _inside(cards[0], lane_of(page, "Saved"))
     assert page.find("p", "rail-foot") == [] and page.find("div", "closed") == []
 
 
@@ -1267,6 +1272,23 @@ def test_hostile_text_in_a_closed_roles_card_and_detail_is_escaped_and_adds_no_e
     assert in_card(page, card, "span", "card-note") == [f"Posting closed {shown}"]
     assert in_card(page, card, "span", "card-title") == [shown]
     assert [page.text_of(e) for e in page.find("dt") if _inside(e, detail_of(page, card))] == [shown, "Score"]
+    assert "<script" not in source.split("</style>", 1)[1] and "<img" not in source
+
+
+@pytest.mark.parametrize("ranked", [True, False])
+def test_hostile_text_in_the_other_posting_closed_sentences_is_escaped_once_and_adds_no_element(tmp_path, ranked):
+    save_records(tmp_path, record_of("h", company="Gamma", title="Chief", status="closed", closed_on=HOSTILE),
+                 record_of("o", company="Gamma", title="Chief"))
+    track(tmp_path, "h", "saved", "2026-11-05")
+    item = role("o", 60, company="Gamma", title="Chief")
+    source = render(tmp_path, [item] if ranked else [role("a2", 80, company="Beta")])
+    page = parse(source)
+    assert {e["tag"] for e in page.elements} <= ALLOWED_TAGS
+    assert {k for e in page.elements for k in e["attrs"]} <= ALLOWED_ATTRS
+    shown = " ".join(output.clean_text(HOSTILE).split())
+    card = card_by_id(page, "o")
+    assert in_card(page, card, "span", "card-note") == [f"Other posting closed {shown}"]
+    assert in_card(page, card, "p", "status") == [f"Saved on 2026-11-05. Other posting closed on {shown}."]
     assert "<script" not in source.split("</style>", 1)[1] and "<img" not in source
 
 
@@ -1429,7 +1451,7 @@ def chain_records(folder: Path) -> None:
 
 def status_text(page: Page, item) -> str:
     """The status place of a role's detail, in the list or in the rail."""
-    holder = [e for e in page.find("li") if e["attrs"].get("id") in (board._entry_id(item),)][0]
+    holder = [e for e in page.find("li") if e["attrs"].get("id") in (board._hash_id(item.role_id),)][0]
     return page.text_of([e for e in page.find("p", "status") if _inside(e, holder)][0])
 
 
@@ -1478,7 +1500,7 @@ def test_a_repost_of_a_role_the_user_marked_rejected_is_listed_and_says_so_then_
     track(tmp_path, "a0", "rejected", "2026-11-03")
     again = repost("a1", "a0")
     page = parse(render(tmp_path, [again]))
-    assert [e["attrs"]["id"] for e in entries(page)] == [board._entry_id(again)]
+    assert [e["attrs"]["id"] for e in entries(page)] == [board._hash_id(again.role_id)]
     assert page.find("li", "card") == []  # the repost is the one entry; the rejected root has no card
     assert status_text(page, again) == f"Reposted, you marked it rejected on 2026-11-03. {NO_STATUS}"
     assert [page.text_of(e) for e in page.find("p", "new") if e["parent"]["attrs"].get("class") == "row"] == ["Reposted"]

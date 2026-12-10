@@ -60,6 +60,7 @@ def test_save_keeps_the_old_file_byte_identical_and_bumps_the_version(tmp_path):
     original = seed(tmp_path)
     data = tracer()
     data["criteria"][0]["weight"], data["criteria"][1]["weight"] = 60, 40
+    before = copy.deepcopy(data)
     result = criteria_store.save_new_version(tmp_path, data, "retune")
     assert result == "1.1"
     snapshot = tmp_path / "config" / "criteria-history" / "criteria-v1.0.json"
@@ -68,7 +69,7 @@ def test_save_keeps_the_old_file_byte_identical_and_bumps_the_version(tmp_path):
     assert saved["criteria_version"] == "1.1" and saved["created_from"] == "retune"
     assert [c["weight"] for c in saved["criteria"]] == [60, 40]
     assert criteria_store.load_criteria(tmp_path)["criteria_version"] == "1.1"
-    assert data["criteria_version"] == "1.0"  # the caller's dict is not modified
+    assert data == before  # the caller's dict is not modified
 
 
 def test_save_with_no_config_writes_one_point_zero_and_no_history(tmp_path):
@@ -173,14 +174,6 @@ def test_repeated_saves_keep_every_earlier_version(tmp_path):
     kept = json.loads((tmp_path / "config" / "criteria-history" / "criteria-v1.2.json")
                       .read_text(encoding="utf-8"))
     assert kept["criteria_version"] == "1.2"
-
-
-def test_save_works_on_a_copy_so_the_callers_dict_is_unchanged(tmp_path):
-    seed(tmp_path)
-    data = tracer()
-    before = copy.deepcopy(data)
-    criteria_store.save_new_version(tmp_path, data, "retune")
-    assert data == before
 
 
 def test_a_retune_saved_through_the_store_is_the_version_the_next_rank_uses(scan_env):

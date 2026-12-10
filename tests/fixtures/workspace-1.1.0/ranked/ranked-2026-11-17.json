@@ -1,0 +1,317 @@
+{
+  "closed_since_last": [],
+  "criteria_version": "1.2",
+  "funnel": {
+    "duplicates_merged": 1,
+    "passed": 5,
+    "pasted": 1,
+    "rejected_by_filters": 4,
+    "scanned": 23,
+    "tiers": {
+      "A": 1,
+      "B": 1,
+      "C": 3
+    },
+    "title_gate_dropped": 14
+  },
+  "rejections": [
+    {
+      "count": 2,
+      "filter_id": "work_mode",
+      "label": "Work arrangement"
+    },
+    {
+      "count": 1,
+      "filter_id": "function_review",
+      "label": "Other function, read from the description"
+    },
+    {
+      "count": 1,
+      "filter_id": "pay_floor",
+      "label": "Pay"
+    }
+  ],
+  "roles": [
+    {
+      "cap_reasons": [],
+      "company": "Northwind Example",
+      "coverage": 100,
+      "first_seen": "2026-11-17",
+      "gaps": [],
+      "last_seen": "2026-11-17",
+      "locations": [
+        "Remote - US"
+      ],
+      "more_at_company": 1,
+      "places": [],
+      "provisional": false,
+      "reason_lines": [
+        [
+          "Why it fits",
+          "Title matches \"Operations leadership\"."
+        ],
+        [
+          "Where and how",
+          "Remote."
+        ],
+        [
+          "Pay",
+          "Top of the stated range is 138,000 USD."
+        ],
+        [
+          "Skills",
+          "5 of your 5 key skills appear in the description (budgeting, Excel, process improvement, Six Sigma, vendor management)."
+        ],
+        [
+          "Level",
+          "Title reads as manager level."
+        ],
+        [
+          "Posted",
+          "7 days ago."
+        ],
+        [
+          "Company",
+          "not one of your criteria"
+        ]
+      ],
+      "reason_text": "Why it fits: Title matches \"Operations leadership\". Where and how: Remote. Pay: Top of the stated range is 138,000 USD. Skills: 5 of your 5 key skills appear in the description (budgeting, Excel, process improvement, Six Sigma, vendor management). Level: Title reads as manager level. Posted: 7 days ago. Company: not one of your criteria.",
+      "repost_of": null,
+      "role_id": "greenhouse:northwind-example:4100001",
+      "score": 100,
+      "shown": true,
+      "source": "ats",
+      "tier": "A",
+      "tier_cap": null,
+      "title": "Operations Manager",
+      "tracked": null,
+      "url_apply": "https://job-boards.example.com/northwind-example/jobs/4100001"
+    },
+    {
+      "cap_reasons": [],
+      "company": "Harbor Example",
+      "coverage": 100,
+      "first_seen": "2026-11-16",
+      "gaps": [],
+      "last_seen": "2026-11-17",
+      "locations": [
+        "Remote - US"
+      ],
+      "more_at_company": 0,
+      "places": [],
+      "provisional": false,
+      "reason_lines": [
+        [
+          "Why it fits",
+          "Title matches \"Operations leadership\"."
+        ],
+        [
+          "Where and how",
+          "Remote."
+        ],
+        [
+          "Pay",
+          "Top of the stated range is 130,000 USD."
+        ],
+        [
+          "Skills",
+          "4 of your 5 key skills appear in the description (budgeting, Excel, process improvement, vendor management)."
+        ],
+        [
+          "Level",
+          "Title reads as manager level."
+        ],
+        [
+          "Posted",
+          "5 days ago."
+        ],
+        [
+          "Company",
+          "not one of your criteria"
+        ]
+      ],
+      "reason_text": "Why it fits: Title matches \"Operations leadership\". Where and how: Remote. Pay: Top of the stated range is 130,000 USD. Skills: 4 of your 5 key skills appear in the description (budgeting, Excel, process improvement, vendor management). Level: Title reads as manager level. Posted: 5 days ago. Company: not one of your criteria.",
+      "repost_of": null,
+      "role_id": "lever:harbor-example:a1000001-0000-4000-8000-000000000006",
+      "score": 95,
+      "shown": true,
+      "source": "ats",
+      "tier": "B",
+      "tier_cap": null,
+      "title": "Business Operations Manager",
+      "tracked": "saved",
+      "url_apply": "https://jobs.example.com/harbor-example/a1000001-0000-4000-8000-000000000006/apply"
+    },
+    {
+      "cap_reasons": [],
+      "company": "Alder Example",
+      "coverage": 93,
+      "first_seen": "2026-11-17",
+      "gaps": [
+        "Posting age"
+      ],
+      "last_seen": "2026-11-17",
+      "locations": [
+        "Remote - US"
+      ],
+      "more_at_company": 0,
+      "places": [],
+      "provisional": false,
+      "reason_lines": [
+        [
+          "Why it fits",
+          "Title matches \"Operations leadership\"."
+        ],
+        [
+          "Where and how",
+          "Remote."
+        ],
+        [
+          "Pay",
+          "Top of the stated range is 128,000 USD."
+        ],
+        [
+          "Skills",
+          "3 of your 5 key skills appear in the description (budgeting, Excel, vendor management)."
+        ],
+        [
+          "Level",
+          "Title reads as manager level."
+        ],
+        [
+          "Posted",
+          "not stated"
+        ],
+        [
+          "Company",
+          "not one of your criteria"
+        ]
+      ],
+      "reason_text": "Why it fits: Title matches \"Operations leadership\". Where and how: Remote. Pay: Top of the stated range is 128,000 USD. Skills: 3 of your 5 key skills appear in the description (budgeting, Excel, vendor management). Level: Title reads as manager level. Posted: not stated. Company: not one of your criteria.",
+      "repost_of": null,
+      "role_id": "pasted:-:ab499d1b8ce9",
+      "score": 92,
+      "shown": true,
+      "source": "pasted",
+      "tier": "C",
+      "tier_cap": null,
+      "title": "Operations Manager",
+      "tracked": "applied",
+      "url_apply": "https://jobs.example.com/alder-example/operations-manager"
+    },
+    {
+      "cap_reasons": [],
+      "company": "Meridian Example",
+      "coverage": 100,
+      "first_seen": "2026-11-16",
+      "gaps": [],
+      "last_seen": "2026-11-17",
+      "locations": [
+        "Remote - US"
+      ],
+      "more_at_company": 0,
+      "places": [],
+      "provisional": false,
+      "reason_lines": [
+        [
+          "Why it fits",
+          "Title matches \"Program delivery\"."
+        ],
+        [
+          "Where and how",
+          "Remote."
+        ],
+        [
+          "Pay",
+          "Top of the stated range is 125,000 USD."
+        ],
+        [
+          "Skills",
+          "3 of your 5 key skills appear in the description (budgeting, process improvement, vendor management)."
+        ],
+        [
+          "Level",
+          "Title reads as mid level, not the one you are aiming for."
+        ],
+        [
+          "Posted",
+          "5 days ago."
+        ],
+        [
+          "Company",
+          "not one of your criteria"
+        ]
+      ],
+      "reason_text": "Why it fits: Title matches \"Program delivery\". Where and how: Remote. Pay: Top of the stated range is 125,000 USD. Skills: 3 of your 5 key skills appear in the description (budgeting, process improvement, vendor management). Level: Title reads as mid level, not the one you are aiming for. Posted: 5 days ago. Company: not one of your criteria.",
+      "repost_of": null,
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000003",
+      "score": 90,
+      "shown": true,
+      "source": "ats",
+      "tier": "C",
+      "tier_cap": null,
+      "title": "Program Manager",
+      "tracked": "interviewing",
+      "url_apply": "https://jobs.example.com/meridian-example/b2000001-0000-4000-8000-000000000003/application"
+    },
+    {
+      "cap_reasons": [],
+      "company": "Northwind Example",
+      "coverage": 70,
+      "first_seen": "2026-11-17",
+      "gaps": [
+        "Pay"
+      ],
+      "last_seen": "2026-11-17",
+      "locations": [
+        "Boston, MA"
+      ],
+      "more_at_company": 0,
+      "places": [],
+      "provisional": false,
+      "reason_lines": [
+        [
+          "Why it fits",
+          "Title matches \"Program delivery\"."
+        ],
+        [
+          "Where and how",
+          "The posting does not say if it is remote, but it is in US."
+        ],
+        [
+          "Pay",
+          "not stated"
+        ],
+        [
+          "Skills",
+          "2 of your 5 key skills appear in the description (budgeting, process improvement)."
+        ],
+        [
+          "Level",
+          "Title reads as mid level, not the one you are aiming for."
+        ],
+        [
+          "Posted",
+          "8 days ago."
+        ],
+        [
+          "Company",
+          "not one of your criteria"
+        ]
+      ],
+      "reason_text": "Why it fits: Title matches \"Program delivery\". Where and how: The posting does not say if it is remote, but it is in US. Pay: not stated. Skills: 2 of your 5 key skills appear in the description (budgeting, process improvement). Level: Title reads as mid level, not the one you are aiming for. Posted: 8 days ago. Company: not one of your criteria.",
+      "repost_of": null,
+      "role_id": "greenhouse:northwind-example:4100003",
+      "score": 56,
+      "shown": false,
+      "source": "ats",
+      "tier": "C",
+      "tier_cap": null,
+      "title": "Program Manager",
+      "tracked": "rejected",
+      "url_apply": "https://job-boards.example.com/northwind-example/jobs/4100003"
+    }
+  ],
+  "scan_date": "2026-11-17",
+  "schema_version": 1
+}

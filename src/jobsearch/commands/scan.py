@@ -2,8 +2,11 @@
 
 Purpose: the user-facing command behind "scan the starter directory".
 Logic: resolve the data folder, load and validate the scoring config, run scan.run_scan and
-print one Result with counts: boards_ok, boards_failed, boards_not_found, fetched, kept,
-duplicates_merged, new_roles, closed_roles, reopened_roles and from_cache. Boards are read
+print one Result with counts: boards (the boards checked), boards_ok, boards_failed,
+boards_not_found, boards_waiting (left for the next scan by the limits on requests and time per host),
+boards_skipped_field, boards_skipped_country, fetched, kept, carried, duplicates_merged,
+new_roles, closed_roles, reopened_roles and from_cache, and data.summary, the sentences that say
+what the scan read, left out and left for the next scan (summaries.reading_lines). Boards are read
 through the shared fetch layer, so a second run inside the cache window makes no network calls;
 --refresh skips the cache and warns about it.
 Guardrails: stdout holds counts and paths only; unreadable boards are one summary warning
@@ -15,7 +18,7 @@ from __future__ import annotations
 
 import argparse
 
-from jobsearch import criteria_store, scan, workspace
+from jobsearch import criteria_store, scan, summaries, workspace
 from jobsearch.models import Result
 
 NAME = "scan"
@@ -40,12 +43,19 @@ def run(args: argparse.Namespace) -> Result:
     return Result(
         ok=True,
         command=NAME,
-        data={"scan_date": outcome.scan_date, "criteria_version": criteria["criteria_version"]},
+        data={"scan_date": outcome.scan_date, "criteria_version": criteria["criteria_version"],
+              "summary": summaries.reading_lines(
+                  len(boards), outcome.waiting, outcome.waiting_with_roles,
+                  outcome.skipped_field, outcome.skipped_country)},
         counts={
             "boards": len(boards),
             "boards_ok": boards.count("ok"),
             "boards_failed": boards.count("failed"),
             "boards_not_found": boards.count("no_board"),
+            "boards_waiting": outcome.waiting,
+            "boards_skipped_field": outcome.skipped_field,
+            "boards_skipped_country": outcome.skipped_country,
+            "carried": outcome.carried,
             "fetched": outcome.fetched_total,
             "kept": outcome.kept,
             "title_gate_dropped": outcome.title_gate_dropped,

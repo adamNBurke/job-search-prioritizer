@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from jobsearch import cli, criteria
+from jobsearch import cli, criteria, families
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "criteria"
 MINIMAL = json.loads((FIXTURES / "minimal.json").read_text(encoding="utf-8"))
@@ -69,9 +69,6 @@ def test_an_evaluator_that_is_not_text_is_a_sentence_not_a_traceback(value):
 def test_an_unknown_evaluator_is_refused_with_its_path():
     errors = errors_after(lambda d: d["criteria"][SKILLS].update(evaluator="magic"))
     assert_error(errors, "criteria[1].evaluator", "not an evaluator")
-
-
-def test_an_unknown_bonus_evaluator_is_refused_with_its_path():
     errors = errors_after(lambda d: d["bonuses"][0].update(evaluator="magic"))
     assert_error(errors, "bonuses[0].evaluator", "not an evaluator")
 
@@ -444,6 +441,15 @@ def test_min_number_only_reads_pay_and_wants_a_number_and_a_code():
                  "hard_filters[0].currency", "ISO 4217")
 
 
+def test_a_whole_number_too_big_for_a_float_is_checked_without_a_crash():
+    big = 10**400
+    errors = errors_after(with_filter(dict(FILTERS["min_number"], value=big)))
+    assert not any("hard_filters[0].value" in e for e in errors), errors
+    errors = errors_after(
+        lambda d: d["criteria"][PAY]["params"].update(bands=[[big, 1], [90000, 0]]))
+    assert not any("must be a pair of a number" in e for e in errors), errors
+
+
 def test_region_allow_wants_country_codes_or_eu():
     errors = errors_after(with_filter(dict(FILTERS["region_allow"], allow=["Germany"])))
     assert_error(errors, "hard_filters[0].allow[0]", "two-letter country code or EU")
@@ -653,3 +659,16 @@ def test_a_family_exclude_list_is_validated():
     assert_error(errors_after(with_words(["legal", word_in_term])),
                  "title.families[0].exclude[1]", f'"{word_in_term}" would rule out every title in',
                  family["label"])
+
+
+def test_a_word_is_matchable_when_it_holds_anything_but_separators():
+    assert families.word_is_matchable("&")
+    assert families.word_is_matchable("c++")
+    assert not families.word_is_matchable("-")
+    assert not families.word_is_matchable(" / ")
+
+
+def test_the_matchable_docstring_says_what_the_check_does():
+    doc = families.word_is_matchable.__doc__
+    assert "letter or digit" not in doc
+    assert "separator" in doc

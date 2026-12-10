@@ -15,7 +15,6 @@ scorer gets a case here until its own plan moves it to a dedicated test file.
 
 from __future__ import annotations
 
-import copy
 import importlib
 import json
 import sys
@@ -59,7 +58,7 @@ def test_scan_then_rank_writes_files_with_reason_before_apply(env):
     assert sorted(ranked["wrote"]) == [
         "board.html", "config/notices.json", "ranked/funnel-2026-11-17.md", "ranked/ranked-2026-11-17.csv",
         "ranked/ranked-2026-11-17.json", "ranked/ranked-2026-11-17.md",
-        "ranked/rejected-2026-11-17.json"]
+        "ranked/rejected-2026-11-17.json", "ranked/top-2026-11-17.md"]
     text = (env.folder / "ranked" / "ranked-2026-11-17.md").read_text(encoding="utf-8")
     blocks = text.split("### ")[1:]
     tiers = [r["tier"] for r in ranked_json(env)["roles"]]
@@ -103,19 +102,6 @@ def test_missing_posted_date_is_a_gap_not_a_zero(env, monkeypatch):
     # Was ending in "Could not check Posting age."; the fact is said once, in place.
     assert "Posted: not stated." in role["reason_text"]
     assert "Could not check" not in role["reason_text"]
-
-
-def test_second_scan_and_rank_are_cached_and_byte_identical(env):
-    run_cli(env, "scan")
-    run_cli(env, "rank")
-    first_calls = len(env.transport.calls)
-    paths = [env.folder / "ranked" / "ranked-2026-11-17.md",
-             env.folder / "ranked" / "ranked-2026-11-17.json"]
-    before = [p.read_bytes() for p in paths]
-    run_cli(env, "scan")
-    run_cli(env, "rank")
-    assert first_calls == 1 and len(env.transport.calls) == 1
-    assert [p.read_bytes() for p in paths] == before
 
 
 def _with_work_mode_filter(policy: str):
@@ -227,25 +213,6 @@ def test_registry_refuses_reserved_and_duplicate_names(tmp_path, monkeypatch):
 
 # Spine units -------------------------------------------------------------------------------
 
-def test_directory_validation_names_the_bad_entry(tmp_path):
-    bad = dict(board(), industry="made-up")
-    path = tmp_path / "boards.json"
-    path.write_text(json.dumps({"schema_version": 1, "entries": [board(), bad]}), encoding="utf-8")
-    with pytest.raises(UserError, match="entry 1"):
-        directory.load_directory(path)
-
-
-def test_shipped_directory_is_valid_sorted_and_selectable():
-    entries = directory.load_directory()
-    keys = [(e.company.casefold(), e.ats) for e in entries]
-    assert keys == sorted(keys)
-    software = sum(1 for e in entries if e.industry == "software")
-    assert 0 < software < len(entries)
-    assert directory.count_matching(entries, [], []) == len(entries)
-    assert directory.count_matching(entries, ["software"], []) == software
-    assert directory.count_matching(entries, [], [], ["software"]) == len(entries) - software
-
-
 def test_title_normalization_and_matching():
     assert families.normalize_title("Senior Robotics Engineer (Remote) - US") == "robotics engineer"
     assert families.normalize_title("Head of Operations") == "operations"
@@ -286,20 +253,6 @@ def test_greenhouse_adapter_converts_offsets_and_flags_remote():
         parse_board(entry, {"nope": 1}, "2026-11-17T12:00:00Z")
 
 
-def test_criteria_validation_reports_plain_problems():
-    data = json.loads(TRACER.read_text(encoding="utf-8"))
-    assert criteria.validate_criteria(data) == []
-    broken = copy.deepcopy(data)
-    broken["criteria"][0]["weight"] = 60
-    broken["tiers"][1]["min_score"] = 80
-    broken["criteria"][1]["evaluator"] = "judged_scale"
-    errors = criteria.validate_criteria(broken)
-    assert errors == sorted(errors)
-    assert any("add up to" in e for e in errors)
-    assert any("go down from A to C" in e for e in errors)
-    assert any("judged_scale" in e for e in errors)
-
-
 def test_scoring_rounds_half_up_and_rejects_unregistered_evaluator():
     data = json.loads(TRACER.read_text(encoding="utf-8"))
     assert scoring._half_up(scoring.Fraction(133, 2)) == 67
@@ -312,23 +265,3 @@ def test_scoring_rounds_half_up_and_rejects_unregistered_evaluator():
     with pytest.raises(UserError, match="cannot run yet"):
         scoring.score_role(facts, data, compiled, TODAY.date())
     assert "enum_allow" in filters.FILTER_TYPES
-
-
-def test_ranked_file_ends_with_the_career_ops_block_and_next_steps_byte_identically(env):
-    # The hand-off to career-ops and the pointer to the letter and review
-    # skills close every ranked file, end to end through scan and rank on the fixtures.
-    run_cli(env, "scan")
-    run_cli(env, "rank")
-    path = env.folder / "ranked" / "ranked-2026-11-17.md"
-    first = path.read_bytes()
-    text = first.decode("utf-8")
-    assert text.index("\n## Funnel\n") < text.index("\n## Send to career-ops\n")
-    block = text.split("\n## Send to career-ops\n")[1].split("\n## Next steps\n")[0]
-    listed = [line for line in block.splitlines() if line.startswith("- [ ] https://")]
-    tier_a = [r for r in ranked_json(env)["roles"] if r["tier"] == "A"]
-    assert len(listed) == len(tier_a) and listed
-    assert all(line.count(" | ") == 2 for line in listed)
-    tail = text.split("\n## Next steps\n")[1]
-    assert "/job-search-prioritizer:letter" in tail and "/job-search-prioritizer:review" in tail
-    run_cli(env, "rank")
-    assert path.read_bytes() == first

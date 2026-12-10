@@ -1,0 +1,73 @@
+{
+  "boards": [
+    {
+      "ats": "lever",
+      "company": "Harbor Example",
+      "error": null,
+      "fetched": 7,
+      "from_cache": false,
+      "http_status": 200,
+      "industry": "education",
+      "kept": 2,
+      "key": "lever:harbor-example",
+      "size": "201-1000",
+      "slug": "harbor-example",
+      "stage": "growth",
+      "status": "ok"
+    },
+    {
+      "ats": "ashby",
+      "company": "Meridian Example",
+      "error": null,
+      "fetched": 6,
+      "from_cache": false,
+      "http_status": 200,
+      "industry": "media-entertainment",
+      "kept": 3,
+      "key": "ashby:meridian-example",
+      "size": "51-200",
+      "slug": "meridian-example",
+      "stage": "growth",
+      "status": "ok"
+    }
+  ],
+  "closed_roles": [],
+  "criteria_version": "1.1",
+  "new_roles": [
+    {
+      "company": "Harbor Example",
+      "role_id": "lever:harbor-example:a1000001-0000-4000-8000-000000000006",
+      "title": "Business Operations Manager"
+    },
+    {
+      "company": "Harbor Example",
+      "role_id": "lever:harbor-example:a1000001-0000-4000-8000-000000000005",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Meridian Example",
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000004",
+      "title": "Business Operations Manager"
+    },
+    {
+      "company": "Meridian Example",
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000005",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Meridian Example",
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000003",
+      "title": "Program Manager"
+    }
+  ],
+  "reopened_roles": [],
+  "reposted_roles": [],
+  "scan_date": "2026-11-16",
+  "schema_version": 1,
+  "totals": {
+    "duplicates_merged": 0,
+    "fetched": 13,
+    "kept": 5,
+    "title_gate_dropped": 8
+  }
+}

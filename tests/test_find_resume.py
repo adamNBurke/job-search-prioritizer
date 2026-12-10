@@ -60,16 +60,6 @@ class _Proxy:
         return self._methods[attr] if attr in self._methods else getattr(self._real, attr)
 
 
-class _Stat:
-    """A stat result that carries extra attributes and delegates the rest."""
-
-    def __init__(self, real, **extra):
-        self._real, self._extra = real, extra
-
-    def __getattr__(self, attr):
-        return self._extra[attr] if attr in self._extra else getattr(self._real, attr)
-
-
 def wrap_entry(monkeypatch, folder: Path, name: str, **methods) -> None:
     """Make the `name` entry of `folder` answer `methods` with fakes; every other scandir is real."""
     real_scandir = os.scandir
@@ -142,8 +132,8 @@ def test_a_junction_is_not_entered(tmp_path: Path, monkeypatch) -> None:
     touch(tmp_path / "Documents" / "linked-folder" / "resume.pdf")
     tag = resume_finder._MOUNT_POINT
     wrap_entry(monkeypatch, tmp_path / "Documents", "linked-folder",
-               stat=lambda follow_symlinks=True: _Stat(
-                   (tmp_path / "Documents" / "linked-folder").stat(), st_reparse_tag=tag))
+               stat=lambda follow_symlinks=True: _Proxy(
+                   (tmp_path / "Documents" / "linked-folder").stat(), {"st_reparse_tag": tag}))
     listed, found, *_ = resume_finder.find_resume_files(tmp_path)
     assert listed == [] and found == 0
 
@@ -173,6 +163,7 @@ def test_each_folder_has_its_own_entry_budget(tmp_path: Path, monkeypatch) -> No
 
 @pytest.mark.parametrize("char", [
     '"', "`", "$", ";", "&", "|", "\n", "\r", chr(27), chr(127),
+    chr(0x85), "\u2028", "\u2029", "\u202e", "\u200b",
     pytest.param("\\", marks=pytest.mark.skipif(
         os.name == "nt", reason="a backslash is a folder separator on Windows")),
 ])
@@ -245,9 +236,3 @@ def test_the_command_lists_names_only_and_writes_nothing(tmp_path: Path, monkeyp
     assert out["data"]["matches"] == [(home / "Desktop" / "Jane Resume.pdf").as_posix()]
     assert out["data"]["counts"] == {"found": 1, "unusable": 0, "truncated": False}
     assert "picker" in out["next"]
-
-
-def test_the_command_needs_a_set_up_folder(tmp_path: Path, capsys) -> None:
-    code = cli.main(["find-resume", "--data-dir", str(tmp_path / "missing")])
-    out = json.loads(capsys.readouterr().out)
-    assert code != 0 and out["ok"] is False

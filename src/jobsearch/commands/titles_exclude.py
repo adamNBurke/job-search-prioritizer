@@ -30,10 +30,6 @@ HELP = "Rule out other functions in a title family with words the user approved.
 FILE = f"{paths.LAYOUT['titles']}/exclusions.json"
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     config = criteria_store.load_criteria(folder)

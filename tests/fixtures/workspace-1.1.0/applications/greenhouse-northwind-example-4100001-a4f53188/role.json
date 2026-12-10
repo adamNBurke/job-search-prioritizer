@@ -1,0 +1,11 @@
+{
+  "company": "Northwind Example",
+  "criteria_version": "1.2",
+  "role_id": "greenhouse:northwind-example:4100001",
+  "scan_date": "2026-11-17",
+  "schema_version": 1,
+  "score": 100,
+  "tier": "A",
+  "title": "Operations Manager",
+  "url_apply": "https://job-boards.example.com/northwind-example/jobs/4100001"
+}

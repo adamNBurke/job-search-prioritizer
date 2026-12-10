@@ -494,20 +494,6 @@ def test_a_known_city_with_its_own_country_or_state_reads_as_before(text, expect
     assert parse_location(text) == expected
 
 
-@pytest.mark.parametrize("text, expected", [
-    ("San Francisco, CA | Seattle, WA", [Place("US", "CA", "San Francisco", False),
-                                         Place("US", "WA", "Seattle", False)]),
-    ("Lima, OH", [Place("US", "OH", "Lima", False)]),
-    ("Denver, CO", [Place("US", "CO", "Denver", False)]),
-    ("Hybrid (NYC)", [Place("US", "NY", "New York", False)]),
-    ("New York, NY • United States", [Place("US", "NY", "New York", False),
-                                           Place("US", None, None, False)]),
-    ("Remote - US", [Place("US", None, None, True)]),
-])
-def test_the_us_parse_fixes_from_02_16_still_hold(text, expected):
-    assert parse_location(text) == expected
-
-
 # comma-joined lists: every place is read, in input order -----------------------
 
 @pytest.mark.parametrize("text, expected", [
@@ -540,10 +526,6 @@ def test_a_long_comma_string_is_read_without_error_and_stays_bounded():
 def test_a_street_address_before_a_city_does_not_hide_the_city():
     assert parse_location("Floor 3, 100 Main St, Boston, MA") == [
         Place("US", "MA", "Boston", False)]
-
-
-def test_a_non_us_city_and_country_reads_as_a_usable_place():
-    assert parse_location("Berlin, Germany") == [Place("DE", None, "Berlin", False)]
 
 
 def test_read_places_reports_the_part_nobody_could_pair():

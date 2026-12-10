@@ -12,9 +12,9 @@ Guardrails: only directory entries are read, never a file, so nothing is opened.
 directory junctions are never followed, names that start with a dot are skipped, and each top
 folder (with its subfolders) has its own budget of MAX_ENTRIES entries, so a huge folder cannot
 slow the start or starve the others; when any folder runs out, `truncated` is true. A match whose
-path holds a double quote, backtick, dollar sign, semicolon, ampersand, pipe, backslash or control
-character cannot be passed safely on a command line or shown in a picker, so it is counted in
-`unusable` and left out of the list. A file that cannot be statted (it vanished, it is locked) is
+path holds a double quote, backtick, dollar sign, semicolon, ampersand, pipe, backslash or a
+control, format, line-separator or paragraph-separator character cannot be passed safely on a
+command line or shown in a picker, so it is counted in `unusable` and left out of the list. A file that cannot be statted (it vanished, it is locked) is
 skipped. `found` counts usable matches before the limit.
 QA checklist: tests/test_find_resume.py covers the name rules, the depth, links, junctions, hidden
 folders, unusable paths (test_paths_the_skill_cannot_pass_are_counted_not_listed), the per-folder
@@ -36,7 +36,10 @@ SUFFIXES: tuple[str, ...] = (".pdf", ".docx")
 MAX_ENTRIES = 5000
 # as_posix() turns Windows separators into "/", so a backslash left in that string is a literal one
 # in a macOS or Linux file name; that is why it is safe to refuse on every OS.
-UNSAFE_CHARACTERS = frozenset('"`$;&|\\\x7f').union(map(chr, range(32)))
+UNSAFE_CHARACTERS = frozenset('"`$;&|\\')
+# Control (Cc), format (Cf, such as a bidirectional override), line separator (Zl) and paragraph
+# separator (Zp) characters cannot be shown in a picker or passed on a command line either.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 # A Windows directory junction is a reparse point with this tag (Windows SDK value); OneDrive cloud
 # files are reparse points with other tags and stay searchable. Same test as shutil._rmtree_isdir.
 _MOUNT_POINT = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
@@ -113,7 +116,8 @@ def find_resume_files(home: Path, limit: int = 4) -> tuple[list[Path], int, int,
             if not _is_wanted_name(entry.name):
                 continue
             path = Path(entry.path)
-            if UNSAFE_CHARACTERS & set(path.as_posix()):
+            if any(c in UNSAFE_CHARACTERS or unicodedata.category(c) in _UNSAFE_CATEGORIES
+                   for c in path.as_posix()):
                 unusable += 1
                 continue
             try:

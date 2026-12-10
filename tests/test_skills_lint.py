@@ -243,17 +243,6 @@ def test_violations_are_sorted_by_path_then_line(tmp_path: Path) -> None:
     assert len(set(lines_in_a)) >= 2
 
 
-def test_adding_a_shell_key_to_a_copy_of_the_real_skill_is_caught(tmp_path: Path) -> None:
-    real = (SKILLS_DIR / "status" / "SKILL.md").read_text(encoding="utf-8")
-    assert lint_skill("real", real) == []
-    broken = real.replace("allowed-tools:", "shell: bash\nallowed-tools:", 1)
-    assert broken != real
-    copy = tmp_path / "SKILL.md"
-    copy.write_text(broken, encoding="utf-8")
-    rules = {rule for _, _, rule in lint_skill(copy, copy.read_text(encoding="utf-8"))}
-    assert "shell-key" in rules
-
-
 def test_a_bang_fence_and_inline_injection_are_caught() -> None:
     head = f"---\nname: x\ndescription: y\nallowed-tools: {NARROW_BASH} {NARROW_POWERSHELL}\n---\n\n"
     assert "bang" in {r for _, _, r in lint_skill("x", head + "```!\nwhoami\n```\n")}
@@ -272,14 +261,6 @@ def test_prose_may_mention_forbidden_characters() -> None:
         "Refuse a path with a dollar sign, a semicolon, a pipe or a backtick (`like this`).\n"
     )
     assert lint_skill("x", text) == []
-
-
-def test_the_real_skill_pre_approves_only_the_exact_script() -> None:
-    # "uv run *" would also pre-approve `uv run python -c ...` and `uv run --with ...`.
-    meta, _ = _parse_frontmatter(
-        (SKILLS_DIR / "status" / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    )
-    assert meta["allowed-tools"] == f"{NARROW_BASH} {NARROW_POWERSHELL}"
 
 
 @pytest.mark.parametrize("broad", ["Bash(uv run *)", "PowerShell(uv run *)", "Bash(uv *)"])

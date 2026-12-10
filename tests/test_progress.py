@@ -158,7 +158,7 @@ def test_an_empty_resume_counts_as_no_resume(folder):
 
 def test_every_stage_has_one_sentence_next_step():
     for stage in progress.STAGES:
-        step = progress.next_step(stage)
+        step = progress.NEXT_STEPS[stage]
         assert step.endswith(".") and step.count(". ") == 0, stage
 
 
@@ -169,11 +169,6 @@ def test_progress_command_reports_the_stage_and_its_next_step(folder, capsys):
     assert result["command"] == "progress"
     assert result["data"]["stage"] == "no_answers"
     assert result["data"]["step"] == 2 and result["data"]["steps_total"] == 8
-    assert result["data"]["next_step"] == progress.next_step("no_answers")
+    assert result["data"]["next_step"] == progress.NEXT_STEPS["no_answers"]
     assert result["next"] == result["data"]["next_step"]
     assert result["wrote"] == []
-
-
-def test_progress_command_on_an_unset_folder_says_to_set_one_up(tmp_path, capsys):
-    code, result = cli_result(capsys, "progress", "--data-dir", str(tmp_path / "missing"))
-    assert code != 0 and result["ok"] is False

@@ -94,16 +94,11 @@ from pathlib import Path
 from jobsearch import fsio
 from jobsearch.errors import UserError
 from jobsearch.families import (
-    LEVELS, CompiledFamilies, _term_pattern, compile_families, match_family)
+    LEVELS, CompiledFamilies, _term_pattern, _term_words, compile_families, match_family)
 from jobsearch.filters import FilterFailure, annualize, apply_filters, expand_fields, field_value
 from jobsearch.filters import _field_text, filter_fields, gap_filters, money
 from jobsearch.locations import Place, place_matches, read_places, user_place
 from jobsearch.roles_store import RoleFacts
-
-__all__ = [
-    "CriterionResult", "FilterFailure", "ScoredRole", "EVALUATORS", "score_role", "score_all",
-    "title_level_named", "CAP_TIER", "skill_rarity", "skill_mentioned", "score_bill",
-]
 
 # The one tier a cap can hold a role at: a capped role is shown at B at most.
 CAP_TIER = "B"
@@ -230,11 +225,6 @@ def _age_days(posted: str, today: date) -> int | None:
     return max(0, (today - posted_on).days)
 
 
-def _age_clause(age: int) -> str:
-    """The plain-words cap clause for an old posting: fixed words and one integer."""
-    return f"it was posted {age} days ago"
-
-
 def _day_limit(params: dict, key: str) -> int | None:
     """A whole-day limit from the age_bands params, or None when absent or malformed.
 
@@ -278,7 +268,8 @@ def _age_bands(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
     max_points = MAX_POINTS
     age = None if facts.posting.posted is None else _age_days(facts.posting.posted, today)
     if age is None:
-        return _result(criterion, 0, max_points, "posting date not published", gap=True)
+        said = "not published" if facts.posting.posted is None else "not readable"
+        return _result(criterion, 0, max_points, f"posting date {said}", gap=True)
     points = next((p for limit, p in bands if limit >= age), fallback)
     if age == 0:
         default = "Today."
@@ -288,7 +279,7 @@ def _age_bands(facts: RoleFacts, criterion: dict, compiled: CompiledFamilies,
         default = f"{age} days ago."
     # The cap reads the age, never the points. Past cap_after_days it holds the role at B.
     cap_after = _day_limit(params, "cap_after_days")
-    held_age, clause = age, _age_clause(age)
+    held_age, clause = age, f"it was posted {age} days ago"
     if facts.repost_of:  # a repost ages from the first scan that saw it, if that is longer ago
         seen = _age_days(facts.first_seen, today)
         if seen is not None and seen > age:
@@ -318,6 +309,9 @@ def _mentions(text: str, names: tuple[str, ...]) -> bool:
     return any(p.search(text) for p in _patterns(names))
 
 
+_FOLDED = re.compile("[\u0131\u017f\u0130]")  # dotless i, long s, dotted capital I
+
+
 @functools.cache
 def _skill_words() -> dict:
     """Skill variants and not-a-skill phrases, from the package data file skill_words.json.
@@ -333,27 +327,48 @@ def _skill_key(name: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
+def _gated(names: tuple[str, ...]) -> tuple[tuple[re.Pattern[str], str], ...]:
+    """Each term's whole-word pattern with its first word, lowercase ASCII, or "" when it has none.
+
+    That word has to be in any text the pattern matches, so a text without it is skipped.
+    """
+    found = []
+    for name in names:
+        pattern = _term_pattern(name) if isinstance(name, str) else None
+        if pattern is not None:
+            word = _term_words(name)[0]
+            found.append((pattern, word if word.isascii() else ""))
+    return tuple(found)
+
+
 @functools.lru_cache(maxsize=512)
-def _skill_matcher(name: str) -> tuple[tuple[re.Pattern[str], ...], tuple[re.Pattern[str], ...]]:
-    """(patterns to blank out, patterns to find) for one skill name, compiled once per name."""
+def _skill_matcher(name: str) -> tuple[tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...],
+                                      tuple[tuple[re.Pattern[str], str], ...]]:
+    """(patterns to blank out, patterns to find) for one skill name, compiled once per name.
+
+    Each blank pattern comes with the words it needs: every word of a case-exact phrase must be
+    in the text as written for the pattern to match, so a text missing one skips the substitution.
+    A case-insensitive pattern comes with its first word instead, tested on the lowercased text.
+    """
     words = _skill_words()
     key = _skill_key(name)
     rules = words.get("not_skill", {}).get(key, {})
-    blank = list(_patterns(tuple(rules.get("any_case", []))))
+    blank = [(p, (), word) for p, word in _gated(tuple(rules.get("any_case", [])))]
     for phrase in rules.get("exact_case", []):
         parts = phrase.split()
         if parts:
             body = r"\s+".join(re.escape(part) for part in parts)
-            blank.append(re.compile(rf"(?<!\w){body}(?!\w)"))
+            blank.append((re.compile(rf"(?<!\w){body}(?!\w)"), tuple(parts), ""))
     for phrase in rules.get("sentence_start", []):
         parts = phrase.split()
         if parts:
             body = r"\s+".join(re.escape(part) for part in parts)
-            blank.append(re.compile(rf"(?:^|(?<=[.!?:;\n\u2022*\-]))\s*{body}(?!\w)"))
-    find = _patterns((name, *words.get("variants", {}).get(key, [])))
-    return tuple(blank), find
+            blank.append((re.compile(rf"(?:^|(?<=[.!?:;\n\u2022*\-]))\s*{body}(?!\w)"),
+                          tuple(parts), ""))
+    return tuple(blank), _gated((name, *words.get("variants", {}).get(key, [])))
 
 
+@functools.cache
 def skill_mentioned(text: str, names: tuple[str, ...]) -> bool:
     """Whether the text names the skill or one of its aliases, as a skill and not as other words.
 
@@ -361,15 +376,22 @@ def skill_mentioned(text: str, names: tuple[str, ...]) -> bool:
     continuous improvement") are blanked first, then the name and its variants are searched as
     whole words, case-insensitively. A name with no entry in skill_words.json matches exactly as
     _mentions does.
+
+    A case-insensitive pattern is searched only where its first word is in the lowercased text;
+    blanking only removes text, so the test on the original is never wrong. The re module with
+    IGNORECASE takes U+0131, U+017F and U+0130 for i or s; lower() keeps the first two and splits
+    the third in two: with one in the text the test is off and every pattern is searched.
     """
+    low = None if _FOLDED.search(text) else text.lower()
     for name in names:
         if not isinstance(name, str):
             continue
         blank, find = _skill_matcher(name)
         cleaned = text
-        for pattern in blank:
-            cleaned = pattern.sub(" ", cleaned)
-        if any(p.search(cleaned) for p in find):
+        for pattern, needed, word in blank:
+            if (low is None or word in low) and all(w in cleaned for w in needed):
+                cleaned = pattern.sub(" ", cleaned)
+        if any((low is None or word in low) and p.search(cleaned) for p, word in find):
             return True
     return False
 
@@ -867,6 +889,12 @@ def _slot_of(criterion: dict) -> tuple[int, int]:
     return _WHY, 2
 
 
+def _period(text: str) -> str:
+    """A reason with its final period, so a hand-edited template that lacks one reads the same in
+    the Markdown block as in the JSON and the CSV."""
+    return text if text.endswith(".") else text + "."
+
+
 def _reason_lines(criteria: dict, details: list[CriterionResult],
                   bonus_reasons: list[str], filter_gaps: list[dict],
                   family_label: str | None) -> list[tuple[str, str]]:
@@ -901,8 +929,8 @@ def _reason_lines(criteria: dict, details: list[CriterionResult],
                 parts.append(f'Title matches "{family_label}".')
             parts += bonus_reasons
         parts += placed[index]
-        texts = [part if isinstance(part, str)
-                 else part.reason if not part.gap
+        texts = [_period(part) if isinstance(part, str)
+                 else _period(part.reason) if not part.gap
                  else NOT_STATED if len(parts) == 1 else f"{part.label}: {NOT_STATED}."
                  for part in parts]
         lines.append((label, " ".join(texts) if texts else NOT_ONE_OF_YOUR_CRITERIA))

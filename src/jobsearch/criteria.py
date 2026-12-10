@@ -69,22 +69,15 @@ def _schema() -> dict:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def _criterion_keys() -> frozenset[str]:
-    return frozenset(_schema()["properties"]["criteria"]["items"]["properties"])
-
-
-def _evaluator_enum() -> list[str]:
-    return list(_schema()["properties"]["criteria"]["items"]["properties"]["evaluator"]["enum"])
-
-
-KNOWN_EVALUATORS = frozenset(_evaluator_enum()) - {"judged_scale"}
-
-
 def _enum(*path: str) -> list[str]:
     node = _schema()
     for part in path:
         node = node[part]
     return list(node["enum"])
+
+
+KNOWN_EVALUATORS = frozenset(
+    _enum("properties", "criteria", "items", "properties", "evaluator")) - {"judged_scale"}
 
 
 def _is_int(value: object) -> bool:
@@ -93,7 +86,7 @@ def _is_int(value: object) -> bool:
 
 def _is_number(value: object) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+            and (isinstance(value, int) or math.isfinite(value)))
 
 
 def _is_points(value: object) -> bool:
@@ -117,6 +110,17 @@ def _list(value: object, path: str, errors: list[str]) -> list | None:
         return value
     errors.append(f"{path}: must be a list.")
     return None
+
+
+def _check_id(item: dict, path: str, seen: set[str], errors: list[str]) -> None:
+    """An item needs a text id that no earlier item of its list uses."""
+    ident = item.get("id")
+    if not isinstance(ident, str) or not ident:
+        errors.append(f"{path}.id: needs an id.")
+    elif ident in seen:
+        errors.append(f'{path}.id: "{ident}" is used more than once.')
+    else:
+        seen.add(ident)
 
 
 def _unlisted(obj: dict, allowed: frozenset[str] | set[str], path: str, what: str,
@@ -390,7 +394,7 @@ def _check_criteria(data: dict, errors: list[str]) -> None:
     criteria = _list(data.get("criteria"), "criteria", errors)
     if criteria is None:
         return
-    allowed = _criterion_keys()
+    allowed = frozenset(_schema()["properties"]["criteria"]["items"]["properties"])
     seen: set[str] = set()
     total = 0
     for index, item in enumerate(criteria):
@@ -399,13 +403,7 @@ def _check_criteria(data: dict, errors: list[str]) -> None:
             errors.append(f"{path}: must be an object.")
             continue
         _unlisted(item, allowed, path, "a criterion", errors)
-        ident = item.get("id")
-        if not isinstance(ident, str) or not ident:
-            errors.append(f"{path}.id: needs an id.")
-        elif ident in seen:
-            errors.append(f'{path}.id: "{ident}" is used more than once.')
-        else:
-            seen.add(ident)
+        _check_id(item, path, seen, errors)
         weight = item.get("weight")
         if not _is_int(weight) or not 0 <= weight <= 100:
             errors.append(f"{path}.weight: needs a whole-number weight from 0 to 100.")
@@ -432,13 +430,7 @@ def _check_bonuses(data: dict, errors: list[str]) -> None:
             errors.append(f"{path}: must be an object.")
             continue
         _unlisted(item, allowed, path, "a bonus", errors)
-        ident = item.get("id")
-        if not isinstance(ident, str) or not ident:
-            errors.append(f"{path}.id: needs an id.")
-        elif ident in seen:
-            errors.append(f'{path}.id: "{ident}" is used more than once.')
-        else:
-            seen.add(ident)
+        _check_id(item, path, seen, errors)
         points = item.get("max_points")
         if not _is_int(points) or not 0 <= points <= _BONUS_MAX_POINTS:
             errors.append(f"{path}.max_points: needs a whole number from 0 to {_BONUS_MAX_POINTS}.")
@@ -511,13 +503,7 @@ def _check_hard_filters(data: dict, errors: list[str]) -> None:
         if not isinstance(entry, dict):
             errors.append(f"{path}: must be an object.")
             continue
-        ident = entry.get("id")
-        if not isinstance(ident, str) or not ident:
-            errors.append(f"{path}.id: needs an id.")
-        elif ident in seen:
-            errors.append(f'{path}.id: "{ident}" is used more than once.')
-        else:
-            seen.add(ident)
+        _check_id(entry, path, seen, errors)
         if "unknown" in entry and entry["unknown"] not in _UNKNOWN_POLICIES:
             errors.append(f"{path}.unknown: must be {join_or(_UNKNOWN_POLICIES)}.")
         if "label" in entry and not (isinstance(entry["label"], str) and entry["label"]):
@@ -577,14 +563,8 @@ def _check_families(title: dict, errors: list[str]) -> None:
                 errors.append(f"{path}.origin: needs one of {join_or(origins)}.")
             elif key not in family:
                 errors.append(f'{path}: needs "{key}".')
-        ident = family.get("id")
         if "id" in family:
-            if not isinstance(ident, str) or not ident:
-                errors.append(f"{path}.id: needs an id.")
-            elif ident in seen:
-                errors.append(f'{path}.id: "{ident}" is used more than once.')
-            else:
-                seen.add(ident)
+            _check_id(family, path, seen, errors)
         if "label" in family and (not isinstance(family["label"], str) or not family["label"]):
             errors.append(f"{path}.label: needs a label.")
         rung = family.get("rung")

@@ -1,0 +1,34 @@
+{
+  "rejected": [
+    {
+      "company": "Meridian Example",
+      "filter_id": "work_mode",
+      "reason": "Meridian Example offers OnSite work; you accept hybrid or remote only.",
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000004",
+      "title": "Business Operations Manager"
+    },
+    {
+      "company": "Meridian Example",
+      "filter_id": "pay_floor",
+      "reason": "Top of the stated range is 71,000 USD, below your 95,000 USD floor.",
+      "role_id": "ashby:meridian-example:b2000001-0000-4000-8000-000000000005",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Northwind Example",
+      "filter_id": "function_review",
+      "reason": "Read from the description: The description shows a different function.",
+      "role_id": "greenhouse:northwind-example:4100009",
+      "title": "Operations Manager"
+    },
+    {
+      "company": "Harbor Example",
+      "filter_id": "work_mode",
+      "reason": "Harbor Example offers onsite work; you accept hybrid or remote only.",
+      "role_id": "lever:harbor-example:a1000001-0000-4000-8000-000000000005",
+      "title": "Operations Manager"
+    }
+  ],
+  "scan_date": "2026-11-17",
+  "schema_version": 1
+}

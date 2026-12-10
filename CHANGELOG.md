@@ -2,6 +2,45 @@
 
 This file lists what changed in each release of job-search-prioritizer, newest first.
 
+## 1.2.0 - 2026-12-10
+
+A directory of 975 employers, a scan that stops at a stated limit, tiers sized for a person to read, and commands that answer in under two seconds. A data folder made by 1.1.0 works as it is, with every status kept.
+
+### Added
+
+- A larger starter directory. It grew from 119 to 975 employers (307 on Greenhouse, 136 on Lever and 532 on Ashby). Each carries an industry, a size and a stage where a source supports one, and the field is left empty where none does.
+- A limit on every scan. A scan reads at most 150 boards from each job-board host and starts no new board on a host after 150 seconds. It reads first the boards you named and the boards that hold a role in tier A or B or a role you saved or applied to. A board answered from the saved copy does not count toward the 150, and the boards past either limit wait for the next scan with their last-read roles kept.
+- Your last list while you wait. A later scan opens the board of your last scan first, so you have a list to read while it scans. When it ends, it tells you that the board now shows the new scan and that an open page needs a reload, or gives you the path when the board could not be opened.
+
+### Changed
+
+- What "new" means. A role is new when no earlier scan has shown it to you, however recent that scan was. In 1.1.0 new was counted by day, so a second scan on the same day still called new every role found that day. Now a second scan of the day marks only what the first did not show, and says so in the funnel file and on the board: "5 new since your earlier scan on 2026-12-09." or "Nothing new since your earlier scan on 2026-12-09." When it finds nothing new, the board is not opened again. A posting you pasted in on that day counts as shown. A first scan and a scan on a later day read as they did in 1.1.0.
+- Tiers sized for a person. Tier A holds at most 25 jobs and tier B at most 75, and a job posted in several places takes one place. When more than 100 jobs wait to be read, the tool offers new cutoffs before any is read.
+- Each job is read once. Claude reads every tier A and B job before the list is shown, reads no tier C job, and does not read again a job it read on an earlier scan.
+- Chat shows the best 25 roles and says where the rest are.
+- Faster commands. The five commands that score jobs (`calibrate`, `criteria-test`, `function-review`, `rank` and `track`) took about 7.0 seconds on a folder of 96 jobs and now take under 2.0, with the same output byte for byte. The other fifteen commands that need no network finish in under 0.2 seconds.
+- One more try for a failed request. A job board request that fails to connect is tried once more after the usual wait of one second, so one slow connection no longer loses that board for the whole scan.
+- What a scan costs, measured on 2026-12-09 on Casey, the demo's fictional job seeker. A first scan read 224 of 936 job boards in 2m 32s and then took $1.44, 18 requests and 2m 31s of API time. A second scan read 230 boards in 2m 32s and then took $1.05, 13 requests and 1m 31s of API time. A scan reads job boards for longer than in 1.1.0, because it reads more than 220 boards where 1.1.0 read 119. The README sets these figures beside those of 1.1.0.
+- For maintainers: two review passes removed 878 and 141 lines of Python and 103 tests that another test covers (88 and 15). With the fixes of this release included, the code is 680 lines shorter than before the passes (46,440 to 45,760). Command output was compared before and after each pass and did not change.
+
+### Fixed
+
+- Setting a status on a role whose entry in a hand-edited ranked file has no tier no longer ends with an internal error, and the status is kept. A tier in that file that is not A, B or C is recorded as none.
+- Marking a role from a damaged ranked file that lacks its criteria version now says the file is damaged, where it showed an internal error.
+- A criteria file that holds a very large whole number is now checked without a crash.
+- A posting date that is set but is not a real calendar day, such as 2026-02-30, now reads "posting date not readable", where it read "posting date not published".
+- A postings file edited by hand with a whole-number pay figure too large to compute with now gets a plain sentence, where the command ended with an internal error.
+- A reason template you edited by hand that has no final period now reads the same in the Markdown, the JSON and the CSV. Before, the JSON and the CSV added a period and the Markdown did not.
+- A resume file whose name or folder holds a control character, a line separator or an invisible formatting character, such as one that reverses the reading direction, is now counted as unusable, where it was listed as usable.
+- The start skill now says never to suggest a figure for your pay floor, not even as an example.
+- The start skill now tells Claude to keep a skill taken from your resume in the resume's own words.
+- The install steps in the README now say what you will see: the scope list that `/plugin install` opens, the trust prompt, and that Claude Code is not found in a new terminal window until the PATH lines are typed.
+
+### Limits
+
+- The read that hides jobs from another kind of work is not steady from one run to the next. On 86 jobs of a fresh scan, two runs of the start skill hid 9 and 15, and two runs of the scan skill hid 9 and 2. A hidden job is counted in the funnel file and can be brought back.
+- The search for your resume does not list a file whose name or folder holds a zero-width joiner or non-joiner, which words in Persian, Urdu and several Indic scripts use. Give the path of such a file yourself.
+
 ## 1.1.0 - 2026-12-04
 
 A results board for your A and B roles, reruns that lead with what is new, and a tracker for the roles you apply to.

@@ -19,6 +19,8 @@ import itertools
 import json
 import os
 import random
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -30,7 +32,8 @@ from urllib.parse import urlsplit
 import pytest
 from helpers import TRACER, board
 
-from jobsearch import cli, clock, directory, fetch, roles_store, scan, tracker
+from jobsearch import cli, clock, directory, errors, fetch, roles_store, scan, summaries, tracker
+from jobsearch.directory import BoardEntry
 from jobsearch.fetch import TransportError, TransportResponse
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -128,7 +131,7 @@ class Env:
 
     def set_entries(self, entries: list[dict]) -> None:
         self.directory_file.write_text(json.dumps(
-            {"schema_version": 1, "generated_on": "2026-11-17", "entries": entries}),
+            {"schema_version": 2, "generated_on": "2026-11-17", "entries": entries}),
             encoding="utf-8")
 
     def set_terms(self, terms) -> None:
@@ -171,6 +174,40 @@ ACME = "greenhouse:acme-robotics:"
 
 def ids(postings_text: bytes) -> list[str]:
     return [json.loads(line)["role_id"] for line in postings_text.decode("utf-8").splitlines()]
+
+
+def test_a_scan_stores_the_roles_an_earlier_ranked_scan_of_the_date_found(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    web = Web({"acme-robotics": gh((101, "Data Analyst", "Austin, TX"))})
+    env.scan(web)
+    assert env.meta("2026-11-17")["seen_today"] is None
+    env.scan(web)  # no rank between the two scans, so the first showed the user nothing
+    assert env.meta("2026-11-17")["seen_today"] is None
+    ranked = env.folder / "ranked"
+    ranked.mkdir(exist_ok=True)
+    (ranked / "ranked-2026-11-17.json").write_text("{}", encoding="utf-8")
+    env.monkeypatch.setattr(fetch, "_default_transport", Web({"acme-robotics": gh(
+        (101, "Data Analyst", "Austin, TX"), (102, "Data Analyst II", "Austin, TX"))}))
+    result = env.cli("scan", "--refresh")
+    meta = env.meta("2026-11-17")
+    assert meta["seen_today"] == [ACME + "101"]
+    assert [r["role_id"] for r in meta["new_roles"]] == [ACME + "102"]
+    assert result["counts"]["new_roles"] == 1
+    env.scan(web, day=DAY2)
+    assert env.meta("2026-11-18")["seen_today"] is None
+
+
+def test_the_stored_seen_list_holds_only_roles_first_seen_on_the_scan_date(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    one = gh((101, "Data Analyst", "Austin, TX"))
+    two = gh((101, "Data Analyst", "Austin, TX"), (102, "Data Analyst II", "Austin, TX"))
+    env.scan(Web({"acme-robotics": one}), day=datetime(2026, 11, 16, 12, tzinfo=timezone.utc))
+    env.scan(Web({"acme-robotics": two}), day=DAY1)
+    ranked = env.folder / "ranked"
+    ranked.mkdir(exist_ok=True)
+    (ranked / "ranked-2026-11-17.json").write_text("{}", encoding="utf-8")
+    env.scan(Web({"acme-robotics": two}))
+    assert env.meta("2026-11-17")["seen_today"] == [ACME + "102"]
 
 
 # ------------------------------------------------------------------------------- dedupe
@@ -234,23 +271,38 @@ def test_a_lone_surrogate_in_a_posting_title_does_not_end_the_scan(make_env):
 
 
 def test_funnel_identity_holds_in_scan_meta_and_in_the_rank_input(make_env):
-    env = make_env([board("greenhouse", "acme-robotics")])
-    web = Web({"acme-robotics": gh(
+    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever")])
+    both = {"acme-robotics": gh(
         (101, "Data Analyst", "Austin, TX"), (102, "data analyst", "Austin, TX"),
-        (103, "Technical Writer", "Austin, TX"))})
-    env.scan(web)
+        (103, "Technical Writer", "Austin, TX")),
+        "acme-lever": lever_list(("l-1", "Data Analyst", "Remote"))}
+    env.scan(Web(both))
     meta = env.meta("2026-11-17")
     totals = meta["totals"]
     assert totals["duplicates_merged"] == 1 and totals["title_gate_dropped"] == 1
+    assert totals["carried"] == 0
     assert totals["fetched"] == (totals["title_gate_dropped"] + totals["duplicates_merged"]
                                  + totals["kept"])
     kept_lines = env.read("scans/2026-11-17/postings.jsonl").decode("utf-8").splitlines()
     assert totals["kept"] == len(kept_lines)
-    assert meta["boards"][0]["kept"] == len(kept_lines)
+    assert sum(b["kept"] for b in meta["boards"]) == len(kept_lines)
     rank_input = roles_store.load_rankable(env.folder)
-    assert rank_input.duplicates_merged == 1
+    assert rank_input.duplicates_merged == 1 and rank_input.carried_total == 0
     assert rank_input.fetched_total == (rank_input.title_gate_dropped
                                         + rank_input.duplicates_merged + len(rank_input.facts))
+    # The next day the first board does not answer: its kept posting is carried, the identity
+    # gains the carried count, and postings.jsonl holds kept plus carried lines.
+    env.scan(Web({**both, "acme-robotics": TransportError("offline")}), day=DAY2)
+    meta = env.meta("2026-11-18")
+    totals = meta["totals"]
+    assert (totals["fetched"], totals["kept"], totals["carried"]) == (1, 1, 1)
+    assert totals["fetched"] == (totals["title_gate_dropped"] + totals["duplicates_merged"]
+                                 + totals["kept"])
+    assert len(env.read("scans/2026-11-18/postings.jsonl").decode("utf-8").splitlines()) == 2
+    rank_input = roles_store.load_rankable(env.folder)
+    assert rank_input.carried_total == 1
+    assert rank_input.fetched_total + rank_input.carried_total == (
+        rank_input.title_gate_dropped + rank_input.duplicates_merged + len(rank_input.facts))
 
 
 def test_same_title_in_different_locations_is_not_a_duplicate(make_env):
@@ -354,17 +406,96 @@ def test_a_board_that_failed_keeps_its_roles_open_and_the_user_is_told(make_env)
     assert any("acme-lever" in w or "Acme Robotics" in w for w in outcome.warnings)
 
 
-def test_a_board_that_failed_with_no_saved_copy_keeps_its_roles_open(make_env):
-    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever")])
+def down_after_day_one(make_env, terms=("data analyst",)):
+    """Scan two boards on day 1; return the env and the routes with acme-robotics unreachable."""
+    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever")],
+                   terms=terms)
     both = {"acme-robotics": gh((1, "Data Analyst", "Austin, TX")),
             "acme-lever": lever_list(("l-1", "Data Analyst", "Remote"))}
     env.scan(Web(both))
-    cache = env.folder / "cache" / "http"
-    for path in cache.rglob("*"):
-        if path.is_file():
-            path.unlink()
-    env.scan(Web({**both, "acme-lever": TransportError("offline")}), day=DAY2)
+    return env, both, {**both, "acme-robotics": TransportError("offline")}
+
+
+def test_a_board_that_failed_keeps_its_last_read_roles_in_the_ranked_list(make_env):
+    env, _both, down = down_after_day_one(make_env)
+    env.scan(Web(down), day=DAY2)
+    meta = env.meta("2026-11-18")
+    robotics = next(b for b in meta["boards"] if b["slug"] == "acme-robotics")
+    assert (robotics["status"], robotics["carried"], robotics["kept"]) == ("failed", 1, 0)
+    assert meta["totals"]["carried"] == 1 and meta["closed_roles"] == []
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == [ACME + "1", "lever:acme-lever:l-1"]
     assert {r.status for r in env.roles().values()} == {"open"}
+    facts = {f.posting.role_id for f in roles_store.load_rankable(env.folder).facts}
+    assert facts == {ACME + "1", "lever:acme-lever:l-1"}
+    env.cli("rank")
+    assert json.loads(env.read("ranked/ranked-2026-11-18.json"))["funnel"]["carried"] == 1
+
+
+def test_deleting_the_cache_changes_no_carried_role(make_env):
+    env, _both, down = down_after_day_one(make_env)
+    shutil.rmtree(env.folder / "cache" / "http")
+    env.scan(Web(down), day=DAY2)
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == [ACME + "1", "lever:acme-lever:l-1"]
+    assert {r.status for r in env.roles().values()} == {"open"}
+
+
+def test_with_the_earlier_scans_gone_a_failed_board_drops_out_but_closes_nothing(make_env):
+    env, _both, down = down_after_day_one(make_env)
+    env.cli("rank")
+    env.cli("track", "--role", ACME + "1", "--to", "saved")
+    shutil.rmtree(env.folder / "scans" / "2026-11-17")
+    env.scan(Web(down), day=DAY2)
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == ["lever:acme-lever:l-1"]
+    assert env.meta("2026-11-18")["totals"]["carried"] == 0
+    assert env.roles()[ACME + "1"].status == "open"
+    changes, _ = tracker.read_changes(env.folder)
+    assert tracker.status_of(changes, [ACME + "1"]) == "saved"
+
+
+def test_a_carried_posting_must_pass_the_current_title_gate(make_env):
+    env, both, down = down_after_day_one(make_env)
+    env.set_terms(("technical writer",))
+    down["acme-lever"] = lever_list(("l-2", "Technical Writer", "Remote"))
+    env.scan(Web(down), day=DAY2)
+    assert env.meta("2026-11-18")["totals"]["carried"] == 0
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == ["lever:acme-lever:l-2"]
+    assert env.roles()[ACME + "1"].status == "open"
+
+
+def test_a_board_whose_last_answer_was_no_board_carries_nothing(make_env):
+    env, both, down = down_after_day_one(make_env)
+    env.scan(Web({**both, "acme-robotics": 404}), day=DAY2)
+    assert env.roles()[ACME + "1"].status == "closed"
+    env.scan(Web(down), day=DAY3)
+    assert env.meta("2026-11-19")["totals"]["carried"] == 0
+    assert ids(env.read("scans/2026-11-19/postings.jsonl")) == ["lever:acme-lever:l-1"]
+    assert env.roles()[ACME + "1"].status == "closed"
+
+
+def test_a_damaged_older_scan_folder_never_stops_a_scan(make_env):
+    env, both, down = down_after_day_one(make_env)
+    env.scan(Web(both), day=DAY2)
+    (env.folder / "scans" / "2026-11-18" / "scan-meta.json").write_text("[1", encoding="utf-8")
+    env.scan(Web(down), day=DAY3)
+    assert ids(env.read("scans/2026-11-19/postings.jsonl")) == [ACME + "1", "lever:acme-lever:l-1"]
+
+
+def test_one_damaged_line_in_an_older_scan_file_loses_only_that_line(make_env):
+    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever"),
+                    board("greenhouse", "steady", "Steady Co")])
+    up = {"acme-robotics": gh((1, "Data Analyst", "Austin, TX")),
+          "acme-lever": lever_list(("l-1", "Data Analyst", "Remote")),
+          "steady": gh((9, "Data Analyst", "Boston, MA"))}
+    env.scan(Web(up))
+    path = env.folder / "scans" / "2026-11-17" / "postings.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    path.write_text("\n".join([lines[0], '{"role_id": "cut', *lines[1:]]) + "\n", encoding="utf-8")
+    down = {**up, "acme-robotics": TransportError("offline"), "acme-lever": TransportError("offline")}
+    env.scan(Web(down), day=DAY2)
+    assert env.meta("2026-11-18")["totals"]["carried"] == 2
+    assert sorted(ids(env.read("scans/2026-11-18/postings.jsonl"))) == sorted(
+        [ACME + "1", "lever:acme-lever:l-1", "greenhouse:steady:9"])
 
 
 def test_the_command_result_says_how_many_boards_could_not_be_reached(make_env):
@@ -382,30 +513,22 @@ def test_the_command_result_says_how_many_boards_could_not_be_reached(make_env):
     counts = result["counts"]
     assert counts["boards_ok"] == 1 and counts["boards_failed"] == 1
     assert counts["boards_not_found"] == 0
+    assert result["data"]["summary"] == ["Checked all 2 company job boards in your search."]
 
 
-def test_an_empty_board_answer_closes_all_of_that_boards_roles(make_env):
+@pytest.mark.parametrize("answer, status", [([], "ok"), (404, "no_board")])
+def test_a_board_that_now_answers_empty_or_404_closes_all_of_that_boards_roles(
+        make_env, answer, status):
     env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever")])
     both = {"acme-robotics": gh((1, "Data Analyst", "Austin, TX")),
             "acme-lever": lever_list(("l-1", "Data Analyst", "Remote"))}
     env.scan(Web(both))
-    env.scan(Web({**both, "acme-lever": []}), day=DAY2)
+    env.scan(Web({**both, "acme-lever": answer}), day=DAY2)
     roles = env.roles()
     assert roles["lever:acme-lever:l-1"].status == "closed"
     assert roles[ACME + "1"].status == "open"
     lever_meta = next(b for b in env.meta("2026-11-18")["boards"] if b["slug"] == "acme-lever")
-    assert lever_meta["status"] == "ok"
-
-
-def test_a_board_that_now_answers_404_closes_all_of_that_boards_roles(make_env):
-    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever")])
-    both = {"acme-robotics": gh((1, "Data Analyst", "Austin, TX")),
-            "acme-lever": lever_list(("l-1", "Data Analyst", "Remote"))}
-    env.scan(Web(both))
-    env.scan(Web({**both, "acme-lever": 404}), day=DAY2)
-    assert env.roles()["lever:acme-lever:l-1"].status == "closed"
-    lever_meta = next(b for b in env.meta("2026-11-18")["boards"] if b["slug"] == "acme-lever")
-    assert lever_meta["status"] == "no_board"
+    assert lever_meta["status"] == status
 
 
 def test_a_role_dropped_by_the_title_gate_is_not_closed(make_env):
@@ -458,8 +581,9 @@ def three_hosts() -> tuple[list[dict], dict[str, object]]:
     return entries, routes
 
 
-def test_hosts_run_on_parallel_threads_and_each_host_keeps_directory_order(make_env):
+def test_hosts_run_on_parallel_threads_and_each_host_keeps_the_reading_order(make_env):
     entries, routes = three_hosts()
+    entries[3]["postings_at_verify"] = 9  # gh-two has the most open postings, so it is read first
     env = make_env(entries)
     web = Web(routes, seed=1, meet=3)  # three hosts must be in flight together
     env.scan(web)
@@ -467,7 +591,7 @@ def test_hosts_run_on_parallel_threads_and_each_host_keeps_directory_order(make_
     for host, slug, _thread in web.calls:
         by_host.setdefault(host, []).append(slug)
     assert by_host == {
-        "boards-api.greenhouse.io": ["gh-one", "gh-two", "gh-three"],
+        "boards-api.greenhouse.io": ["gh-two", "gh-one", "gh-three"],
         "api.lever.co": ["lv-one", "lv-two"],
         "api.ashbyhq.com": ["as-one", "as-two"],
     }
@@ -563,6 +687,21 @@ def test_a_role_back_under_a_new_id_is_linked_and_its_ranked_entry_says_so(make_
     assert payload["roles"][0]["repost_of"] == ACME + "1"
 
 
+def test_a_twin_is_not_a_repost_of_a_role_on_a_board_that_did_not_answer(make_env):
+    env = make_env([board("greenhouse", "g-a"), board("greenhouse", "g-b")])
+    job = (1, "Data Analyst", "Austin, TX")
+    env.scan(Web({"g-a": gh(job), "g-b": gh((2, *job[1:]))}))
+    assert list(env.roles()) == ["greenhouse:g-a:1"]  # the twin folded into the keeper
+    # the keeper's board did not answer: its twin is read alone and is not a repost of the keeper
+    env.scan(Web({"g-a": TransportError("offline"), "g-b": gh((2, *job[1:]))}), day=DAY2)
+    assert env.roles()["greenhouse:g-b:2"].repost_of is None
+    assert env.meta("2026-11-18")["reposted_roles"] == []
+    # a true repost on a board that answered is still linked, to its own board's role
+    env.scan(Web({"g-a": TransportError("offline"), "g-b": gh((7, *job[1:]))}), day=DAY3)
+    assert env.roles()["greenhouse:g-b:7"].repost_of == "greenhouse:g-b:2"
+    assert [r["role_id"] for r in env.meta("2026-11-19")["reposted_roles"]] == ["greenhouse:g-b:7"]
+
+
 def test_a_role_that_is_not_a_repost_prints_no_reposted_line(make_env):
     env = repost_env(make_env)
     env.scan(one_role(1))
@@ -578,14 +717,6 @@ def test_a_different_set_of_places_is_not_a_repost(make_env):
     env.scan(one_role(2, place="Boston, MA"), day=DAY2)
     assert env.roles()[ACME + "2"].repost_of is None
     assert env.meta("2026-11-18")["reposted_roles"] == []
-
-
-def test_a_first_scan_links_nothing(make_env):
-    env = repost_env(make_env)
-    env.scan(Web({"acme-robotics": gh((1, "Data Analyst", "Austin, TX"),
-                                      (2, "Data Analyst II", "Austin, TX"))}))
-    assert [r.repost_of for r in env.roles().values()] == [None, None]
-    assert env.meta("2026-11-17")["reposted_roles"] == []
 
 
 def test_a_record_with_no_stored_key_is_never_a_match(make_env):
@@ -676,6 +807,9 @@ def test_scan_result_counts_and_next_step(make_env):
     assert counts["new_roles"] == 1
     assert counts["closed_roles"] == 0 and counts["reopened_roles"] == 0
     assert counts["from_cache"] == 0
+    assert (counts["boards"], counts["boards_waiting"], counts["carried"]) == (1, 0, 0)
+    assert (counts["boards_skipped_field"], counts["boards_skipped_country"]) == (0, 0)
+    assert result["data"]["summary"] == ["Checked the 1 company job board in your search."]
     assert "rank" in result["next"]
     env.now = DAY1
     again = env.cli("scan")
@@ -688,3 +822,413 @@ def test_scan_refresh_adds_the_courtesy_line(make_env):
         (101, "Data Analyst", "Austin, TX"))}))
     result = env.cli("scan", "--refresh")
     assert any("Refresh skips the cache" in w for w in result["warnings"])
+
+
+# ----------------------------------------------------------- the reading order and the short list
+
+
+def entry(slug: str, verify: int = 4) -> BoardEntry:
+    return BoardEntry(company=slug, ats="greenhouse", slug=slug, industry=None, size=None,
+                      stage=None, postings_at_verify=verify)
+
+
+def record(role_id: str) -> roles_store.RoleRecord:
+    board_key = ":".join(role_id.split(":")[:2])
+    return roles_store.RoleRecord(role_id, board_key, "Acme", "Data Analyst", None, "2026-11-10",
+                                  "2026-11-17", "open")
+
+
+def write_ranked(folder: Path, day: str, roles: list[dict]) -> None:
+    (folder / "ranked").mkdir(exist_ok=True)
+    (folder / "ranked" / f"ranked-{day}.json").write_text(
+        json.dumps({"roles": roles}), encoding="utf-8")
+
+
+def track_as(folder: Path, role_id: str, status: str) -> None:
+    tracker.append_changes(folder, [tracker.Change(role_id, status, "2026-11-17", "you", None, None)])
+
+
+def test_the_rest_go_never_read_by_open_roles_then_oldest_read_first():
+    a, b, c, d, e = entry("a", 5), entry("b", 9), entry("c", 3), entry("d", 8), entry("e", 5)
+    last_read = {"greenhouse:a": "2026-11-10", "greenhouse:b": "2026-11-12",
+                 "greenhouse:e": "2026-11-10"}
+    order = scan.reading_order([a, b, c, d, e], set(), last_read)
+    assert [x.slug for x in order] == ["d", "c", "a", "e", "b"]
+    assert order == scan.reading_order([e, d, c, b, a], set(), last_read)
+    short = scan.reading_order([a, b, c, d, e], {"greenhouse:c", "greenhouse:b"}, last_read)
+    assert [x.slug for x in short] == ["c", "b", "d", "a", "e"]
+
+
+def test_the_short_list_holds_the_named_boards_tier_a_and_b_boards_and_boards_with_a_status(
+        make_env):
+    env = make_env([board("greenhouse", "g1")])
+    (env.folder / "config" / "boards.local.json").write_text(json.dumps({"boards": {"x": {
+        "status": "resolved", "ats": "lever", "slug": "named", "company": "Named Co"}}}),
+        encoding="utf-8")
+    roles = {i: record(i) for i in ("greenhouse:s:1", "greenhouse:ap:1", "greenhouse:iv:1",
+                                    "greenhouse:rj:1", "greenhouse:ar:1", "greenhouse:plain:1")}
+    track_as(env.folder, "greenhouse:s:1", "saved")
+    track_as(env.folder, "greenhouse:ap:1", "applied")
+    track_as(env.folder, "greenhouse:iv:1", "interviewing")
+    track_as(env.folder, "greenhouse:rj:1", "rejected")
+    track_as(env.folder, "greenhouse:ar:1", "archived")
+    changes, _ = tracker.read_changes(env.folder)
+    # no readable ranked file: the named boards and the boards of roles with a status
+    assert scan._short_list(env.folder, roles, changes) == {
+        "lever:named", "greenhouse:s", "greenhouse:ap", "greenhouse:iv"}
+    write_ranked(env.folder, "2026-11-17", [
+        {"role_id": "greenhouse:ta:1", "tier": "A", "places": []},
+        {"role_id": "greenhouse:tb:1", "tier": "B", "places": [
+            {"role_id": "greenhouse:tb:1"}, {"role_id": "lever:tbplace:9"}]},
+        {"role_id": "greenhouse:tc:1", "tier": "C", "places": []}])
+    assert scan._short_list(env.folder, roles, changes) == {
+        "lever:named", "greenhouse:s", "greenhouse:ap", "greenhouse:iv", "greenhouse:ta",
+        "greenhouse:tb", "lever:tbplace"}
+    # only the newest ranked file counts, and a damaged one counts as none
+    write_ranked(env.folder, "2026-11-18", [])
+    assert scan._short_list(env.folder, roles, changes) == {
+        "lever:named", "greenhouse:s", "greenhouse:ap", "greenhouse:iv"}
+    (env.folder / "ranked" / "ranked-2026-11-19.json").write_text("[1", encoding="utf-8")
+    assert scan._short_list(env.folder, roles, changes) == {
+        "lever:named", "greenhouse:s", "greenhouse:ap", "greenhouse:iv"}
+
+
+def four_boards(make_env):
+    entries = [{**board("greenhouse", f"g{n}", f"Co {n}"), "postings_at_verify": n}
+               for n in (1, 2, 3, 4)]
+    env = make_env(entries)
+    routes = {f"g{n}": gh((n, "Data Analyst", "Austin, TX")) for n in (1, 2, 3, 4)}
+    return env, routes
+
+
+def test_the_short_list_is_read_first(make_env):
+    env, routes = four_boards(make_env)
+    env.scan(Web(routes))
+    first = [b["key"] for b in env.meta("2026-11-17")["boards"]]
+    assert first == ["greenhouse:g4", "greenhouse:g3", "greenhouse:g2", "greenhouse:g1"]
+    track_as(env.folder, "greenhouse:g1:1", "saved")
+    write_ranked(env.folder, "2026-11-17", [{"role_id": "greenhouse:g3:3", "tier": "A", "places": []}])
+    env.scan(Web(routes), day=DAY2)
+    # the short list (g3 and g1) comes first, each group by open roles because all were read on one date
+    assert [b["key"] for b in env.meta("2026-11-18")["boards"]] == [
+        "greenhouse:g3", "greenhouse:g1", "greenhouse:g4", "greenhouse:g2"]
+
+
+def test_the_country_gate_never_leaves_out_a_short_list_board(make_env):
+    def de(slug, industry="manufacturing-hardware"):
+        return {**board("greenhouse", slug, slug), "countries": ["DE"], "industry": industry}
+    entries = [de("de-tier"), de("de-saved"), de("de-none"), de("de-fintech", "fintech"),
+               {**board("greenhouse", "us-one", "us-one"), "countries": ["US"]}]
+    env = make_env(entries)
+    env.criteria["hard_filters"] = [{"id": "region", "type": "region_allow", "allow": ["US"],
+                                     "unknown": "pass", "label": "Region", "reject_reason": "x"}]
+    (env.folder / "config" / "scan-scope.json").write_text(
+        json.dumps({"industries": ["manufacturing-hardware"]}), encoding="utf-8")
+    roles_store.save_roles(env.folder, {"greenhouse:de-saved:1": record("greenhouse:de-saved:1")})
+    track_as(env.folder, "greenhouse:de-saved:1", "saved")
+    write_ranked(env.folder, "2026-11-16", [
+        {"role_id": "greenhouse:de-tier:1", "tier": "A", "places": []},
+        {"role_id": "greenhouse:de-fintech:1", "tier": "A", "places": []}])
+    web = Web({slug: gh((1, "Data Analyst", "Austin, TX"))
+               for slug in ("de-tier", "de-saved", "de-none", "de-fintech", "us-one")})
+    env.scan(web)
+    # the two short-list boards are read despite their countries; a short-list board outside the
+    # user's industries and a DE board with neither are skipped
+    assert sorted(slug for _host, slug, _t in web.calls) == ["de-saved", "de-tier", "us-one"]
+    assert env.meta("2026-11-17")["skipped"] == {"field": 1, "country": 1}
+
+
+def test_skipped_counts_are_recorded_for_field_and_country(make_env):
+    entries = [{**board("greenhouse", "fin", "fin"), "industry": "fintech"},
+               {**board("greenhouse", "de", "de"), "countries": ["DE"]},
+               board("greenhouse", "ok", "ok")]
+    env = make_env(entries)
+    env.criteria["hard_filters"] = [{"id": "region", "type": "region_allow", "allow": ["US"],
+                                     "unknown": "pass", "label": "Region", "reject_reason": "x"}]
+    (env.folder / "config" / "scan-scope.json").write_text(
+        json.dumps({"industries": ["manufacturing-hardware"]}), encoding="utf-8")
+    outcome = env.scan(Web({"ok": gh((1, "Data Analyst", "Austin, TX"))}))
+    assert env.meta("2026-11-17")["skipped"] == {"field": 1, "country": 1}
+    assert (outcome.skipped_field, outcome.skipped_country) == (1, 1)
+
+
+def test_a_named_board_does_not_lower_the_country_count(make_env):
+    env = make_env([{**board("greenhouse", "de", "de"), "countries": ["DE"]},
+                    board("greenhouse", "ok", "ok")])
+    env.criteria["hard_filters"] = [{"id": "region", "type": "region_allow", "allow": ["US"],
+                                     "unknown": "pass", "label": "Region", "reject_reason": "x"}]
+    (env.folder / "config" / "boards.local.json").write_text(json.dumps({"boards": {"x": {
+        "status": "resolved", "ats": "lever", "slug": "named", "company": "Named Co"}}}),
+        encoding="utf-8")
+    selected, skipped_field, skipped_country = scan._selection(env.folder, env.criteria, set())
+    assert [e.slug for e in selected] == ["ok", "named"]
+    assert (skipped_field, skipped_country) == (0, 1)
+    lines = summaries.reading_lines(2, 0, 0, skipped_field, skipped_country)
+    assert not any(re.search(r"-\d", line) for line in lines)
+
+
+def test_an_employer_of_unknown_size_is_selected_for_a_user_who_chose_sizes(make_env):
+    unsized = {**board("greenhouse", "unsized", "unsized"), "size": None,
+               "tag_basis": {"industry": "maintainer", "size": "none", "stage": "maintainer"}}
+    env = make_env([board("greenhouse", "match", "match"), unsized,
+                    {**board("greenhouse", "big", "big"), "size": "5001+"}])
+    (env.folder / "config" / "scan-scope.json").write_text(
+        json.dumps({"sizes": ["51-200"]}), encoding="utf-8")
+    selected, skipped_field, skipped_country = scan._selection(env.folder, None, set())
+    assert [e.slug for e in selected] == ["match", "unsized"]
+    assert (skipped_field, skipped_country) == (1, 0)
+
+
+# --------------------------------------------------------------------------- the bound on requests
+
+
+def work_of(n: int) -> dict:
+    """One role at board n; the title differs per board so no two boards' roles fold together."""
+    names = ("Zero", "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta")
+    return gh((n, f"Data Analyst {names[n]}", "Austin, TX"))
+
+
+def sized(ats: str, slug: str, verify: int) -> dict:
+    return {**board(ats, slug, slug), "postings_at_verify": verify}
+
+
+def key_of_calls(web: Web, host: str) -> list[str]:
+    return [slug for h, slug, _t in web.calls if h == host]
+
+
+def test_the_bound_reads_the_short_list_first_and_carries_every_board_that_waits(make_env):
+    env = make_env([sized("greenhouse", "g1", 9), sized("greenhouse", "g2", 7),
+                    sized("ashby", "a1", 1)])
+    routes = {"g1": work_of(1), "g2": work_of(2),
+              "g3": work_of(3), "g4": work_of(4),
+              "g5": work_of(5),
+              "a1": ashby_jobs(("x1", "Data Analyst", "Austin, TX")),
+              "a2": ashby_jobs(("x2", "Data Analyst", "Austin, TX")),
+              "a3": ashby_jobs(("x3", "Data Analyst", "Austin, TX"))}
+    env.scan(Web(routes))
+    assert {r.status for r in env.roles().values()} == {"open"}
+    env.set_entries([sized("greenhouse", "g1", 9), sized("greenhouse", "g2", 7),
+                     sized("greenhouse", "g3", 3), sized("greenhouse", "g4", 5),
+                     sized("greenhouse", "g5", 4), sized("ashby", "a1", 1),
+                     sized("ashby", "a2", 2), sized("ashby", "a3", 6)])
+    write_ranked(env.folder, "2026-11-17", [{"role_id": "greenhouse:g2:2", "tier": "A", "places": []}])
+    track_as(env.folder, "ashby:a1:x1", "saved")
+    env.monkeypatch.setattr(scan, "SCAN_REQUESTS_PER_HOST", 2)
+    web = Web(routes)
+    outcome = env.scan(web, day=DAY2)
+    # two requests per host; the short list (g2, a1) first, then the never-read boards by open
+    # postings, then the board read longest ago
+    assert key_of_calls(web, "boards-api.greenhouse.io") == ["g2", "g4"]
+    assert key_of_calls(web, "api.ashbyhq.com") == ["a1", "a3"]
+    boards = env.meta("2026-11-18")["boards"]
+    assert [(b["key"], b["status"]) for b in boards] == [
+        ("greenhouse:g2", "ok"), ("ashby:a1", "ok"), ("ashby:a3", "ok"), ("greenhouse:g4", "ok"),
+        ("greenhouse:g5", "waiting"), ("greenhouse:g3", "waiting"), ("ashby:a2", "waiting"),
+        ("greenhouse:g1", "waiting")]
+    g1 = boards[-1]
+    assert (g1["carried"], g1["fetched"], g1["kept"], g1["http_status"], g1["error"]) == (
+        1, 0, 0, None, None)
+    assert (outcome.waiting, outcome.waiting_with_roles) == (4, 1)
+    # no role of a waiting board closes or leaves the list
+    assert {r.status for r in env.roles().values()} == {"open"}
+    assert env.meta("2026-11-18")["closed_roles"] == []
+    facts = {f.posting.role_id for f in roles_store.load_rankable(env.folder).facts}
+    assert "greenhouse:g1:1" in facts
+    env.cli("rank")
+    assert json.loads(env.read("ranked/ranked-2026-11-18.json"))["funnel"]["carried"] == 1
+    assert ("- Checked 4 of the 8 company job boards in your search. The other 4 wait for the next "
+            "scan, and the roles of 1 of them, read on an earlier scan, stay on your list.\n"
+            ) in env.read("ranked/funnel-2026-11-18.md").decode("utf-8")
+
+
+def test_a_rerun_continues_with_the_boards_that_waited(make_env):
+    env = make_env([sized("greenhouse", f"g{n}", n) for n in (1, 2, 3, 4)])
+    routes = {f"g{n}": work_of(n) for n in (1, 2, 3, 4)}
+    env.monkeypatch.setattr(scan, "SCAN_REQUESTS_PER_HOST", 2)
+    first = Web(routes)
+    outcome = env.scan(first, refresh=False)
+    assert key_of_calls(first, "boards-api.greenhouse.io") == ["g4", "g3"] and outcome.waiting == 2
+    second = Web(routes)
+    outcome = env.scan(second, refresh=False)
+    # the two boards read cost nothing, the two that waited are read next
+    assert key_of_calls(second, "boards-api.greenhouse.io") == ["g2", "g1"]
+    assert outcome.waiting == 0 and {b["status"] for b in env.meta("2026-11-17")["boards"]} == {"ok"}
+    assert {r.status for r in env.roles().values()} == {"open"} and len(env.roles()) == 4
+
+
+@pytest.mark.parametrize("boards, waiting", [(3, 0), (4, 1)])
+def test_a_host_with_exactly_the_bound_reads_every_board_and_one_more_waits(
+        make_env, boards, waiting):
+    env = make_env([sized("greenhouse", f"g{n}", n) for n in range(1, boards + 1)])
+    routes = {f"g{n}": work_of(n) for n in range(1, boards + 1)}
+    env.monkeypatch.setattr(scan, "SCAN_REQUESTS_PER_HOST", 3)
+    web = Web(routes)
+    outcome = env.scan(web, refresh=False)
+    assert len(web.calls) == min(boards, 3) and outcome.waiting == waiting
+    assert len(outcome.fetches) + outcome.waiting == boards
+    assert [b["status"] for b in env.meta("2026-11-17")["boards"]].count("waiting") == waiting
+    # boards answered from the saved copy do not count toward the bound
+    again = Web(routes)
+    assert env.scan(again, refresh=False).waiting == 0
+    assert len(again.calls) == waiting
+
+
+def test_the_waiting_sentence_claims_roles_only_for_boards_read_before(make_env):
+    env = make_env([sized("greenhouse", f"g{n}", n) for n in (1, 2, 3)])
+    routes = {f"g{n}": work_of(n) for n in (1, 2, 3)}
+    env.monkeypatch.setattr(fetch, "_default_transport", Web(routes))
+    env.monkeypatch.setattr(scan, "SCAN_REQUESTS_PER_HOST", 1)
+    first = env.cli("scan")
+    assert first["data"]["summary"] == [
+        "Checked 1 of the 3 company job boards in your search. The other 2 wait for the next scan."]
+    assert first["counts"]["boards"] == 1 and first["counts"]["boards_waiting"] == 2
+    assert first["counts"]["carried"] == 0
+    env.now = DAY2
+    later = env.cli("scan")
+    assert later["data"]["summary"] == [
+        "Checked 1 of the 3 company job boards in your search. The other 2 wait for the next scan, "
+        "and the roles of 1 of them, read on an earlier scan, stay on your list."]
+    assert later["counts"]["carried"] == 1
+
+
+def test_a_first_group_larger_than_the_bound_reads_up_to_it_and_carries_the_rest(make_env):
+    env = make_env([sized("greenhouse", "tier", 8), sized("greenhouse", "kept", 2)])
+    routes = {slug: work_of(n) for n, slug in
+              enumerate(("tier", "kept", "named"), 1)}
+    env.scan(Web(routes))
+    track_as(env.folder, "greenhouse:kept:2", "saved")
+    write_ranked(env.folder, "2026-11-17", [{"role_id": "greenhouse:tier:1", "tier": "A", "places": []}])
+    (env.folder / "config" / "boards.local.json").write_text(json.dumps({"boards": {"x": {
+        "status": "resolved", "ats": "greenhouse", "slug": "named", "company": "Named Co"}}}),
+        encoding="utf-8")
+    env.monkeypatch.setattr(scan, "SCAN_REQUESTS_PER_HOST", 2)
+    web = Web(routes)
+    outcome = env.scan(web, day=DAY2)
+    # the first group (named, tier, kept) is read in its own order up to the bound
+    assert key_of_calls(web, "boards-api.greenhouse.io") == ["named", "tier"]
+    waiting = [b for b in env.meta("2026-11-18")["boards"] if b["status"] == "waiting"]
+    assert [(b["key"], b["carried"]) for b in waiting] == [("greenhouse:kept", 1)]
+    assert outcome.waiting == 1 and env.roles()["greenhouse:kept:2"].status == "open"
+    changes, _ = tracker.read_changes(env.folder)
+    assert tracker.status_of(changes, ["greenhouse:kept:2"]) == "saved"
+    assert "greenhouse:kept:2" in {f.posting.role_id
+                                   for f in roles_store.load_rankable(env.folder).facts}
+    env.cli("rank")
+    ranked = json.loads(env.read("ranked/ranked-2026-11-18.json"))
+    assert "greenhouse:kept:2" in json.dumps(ranked)
+
+
+def seconds_per_request(monkeypatch, web: Web, seconds: int) -> None:
+    """The host worker's clock reads `seconds` more for every real request the web has served."""
+    monkeypatch.setattr(scan, "_now", lambda: seconds * len(web.calls))
+
+
+def test_a_host_that_answers_slowly_stops_after_150_seconds_and_carries_the_rest(make_env):
+    env = make_env([board("greenhouse", f"g{n}", f"G{n}") for n in range(1, 6)])
+    routes = {f"g{n}": work_of(n) for n in range(1, 6)}
+    env.scan(Web(routes))
+    web = Web(routes)
+    seconds_per_request(env.monkeypatch, web, 60)
+    outcome = env.scan(web, day=DAY2)
+    # the boards start at 0, 60 and 120 seconds; the 4th would start at 180
+    assert len(web.calls) == 3 and outcome.waiting == 2 and outcome.waiting_with_roles == 2
+    boards = env.meta("2026-11-18")["boards"]
+    assert [b["status"] for b in boards].count("waiting") == 2
+    assert [b["carried"] for b in boards if b["status"] == "waiting"] == [1, 1]
+    assert {r.status for r in env.roles().values()} == {"open"} and len(env.roles()) == 5
+
+
+def test_past_the_time_limit_a_board_with_a_fresh_saved_copy_is_still_read(make_env):
+    env = make_env([board("greenhouse", f"g{n}", f"G{n}") for n in (1, 2, 3)])
+    routes = {f"g{n}": work_of(n) for n in (1, 2, 3, 4)}
+    env.scan(Web(routes), refresh=False)
+    env.set_entries([board("greenhouse", f"g{n}", f"G{n}") for n in (1, 2, 3, 4)])
+    env.monkeypatch.setattr(scan, "_now", itertools.count(0, 200).__next__)
+    web = Web(routes)
+    outcome = env.scan(web, refresh=False)
+    # every check is past 150 seconds: the three saved copies are read, the new board waits
+    assert web.calls == [] and outcome.waiting == 1
+    statuses = {b["key"]: b["status"] for b in env.meta("2026-11-17")["boards"]}
+    assert statuses == {"greenhouse:g1": "ok", "greenhouse:g2": "ok", "greenhouse:g3": "ok",
+                        "greenhouse:g4": "waiting"}
+
+
+def test_under_refresh_every_board_past_the_time_limit_waits(make_env):
+    env = make_env([board("greenhouse", f"g{n}", f"G{n}") for n in (1, 2, 3)])
+    routes = {f"g{n}": work_of(n) for n in (1, 2, 3)}
+    env.scan(Web(routes))
+    web = Web(routes)
+    seconds_per_request(env.monkeypatch, web, 100)
+    outcome = env.scan(web, day=DAY2, refresh=True)
+    assert len(web.calls) == 2 and outcome.waiting == 1
+
+
+def test_a_board_left_by_the_time_limit_gets_the_sentences_of_a_board_left_by_the_count(make_env):
+    env = make_env([board("greenhouse", f"g{n}", f"G{n}") for n in (1, 2, 3, 4)])
+    web = Web({f"g{n}": work_of(n) for n in (1, 2, 3, 4)})
+    env.monkeypatch.setattr(fetch, "_default_transport", web)
+    seconds_per_request(env.monkeypatch, web, 100)
+    first = env.cli("scan")
+    assert first["data"]["summary"] == [
+        "Checked 2 of the 4 company job boards in your search. The other 2 wait for the next scan."]
+    assert first["counts"]["boards"] == 2 and first["counts"]["boards_waiting"] == 2
+
+
+def test_no_option_or_environment_variable_lifts_the_bound(capsys):
+    assert cli.main(["scan", "--help"]) == 0
+    options = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", capsys.readouterr().out))
+    assert options == {"--data-dir", "--plugin-data", "--refresh", "--help"}
+    source = (ROOT / "src" / "jobsearch" / "scan.py").read_text(encoding="utf-8")
+    assert "environ" not in source and "getenv" not in source
+    assert (scan.SCAN_REQUESTS_PER_HOST, scan.SCAN_SECONDS_PER_HOST) == (150, 150)
+    assert source.count("SCAN_REQUESTS_PER_HOST =") == 1 and source.count("SCAN_SECONDS_PER_HOST =") == 1
+
+
+def test_the_companies_with_no_board_are_counted_before_their_names(make_env):
+    env = make_env([board("greenhouse", "ok-one", "Ok One"), board("greenhouse", "gone-a", "Gone A"),
+                    board("greenhouse", "gone-b", "Gone B")])
+    routes = {"ok-one": work_of(1), "gone-a": 404, "gone-b": 404}
+    two = env.scan(Web(routes)).warnings
+    assert two[0] == "No board was found for 2 companies."
+    assert two[1:] == ["Gone A: no board was found at that address.",
+                       "Gone B: no board was found at that address."]
+    env.set_entries([board("greenhouse", "ok-one", "Ok One"), board("greenhouse", "gone-a", "Gone A")])
+    one = env.scan(Web(routes), day=DAY2).warnings
+    assert one == ["No board was found for 1 company.",
+                   "Gone A: no board was found at that address."]
+
+
+def test_an_older_scan_file_that_is_not_utf8_carries_nothing_and_never_stops_a_scan(make_env):
+    env = make_env([board("greenhouse", "acme-robotics"), board("lever", "acme-lever"),
+                    board("greenhouse", "steady", "Steady Co")])
+    up = {"acme-robotics": gh((1, "Data Analyst", "Austin, TX")),
+          "acme-lever": lever_list(("l-1", "Data Analyst", "Remote")),
+          "steady": gh((9, "Data Analyst", "Boston, MA"))}
+    env.scan(Web(up))
+    (env.folder / "scans" / "2026-11-17" / "postings.jsonl").write_bytes(b"\xff\xfe\x00 not text\n")
+    down = {**up, "acme-robotics": TransportError("offline"), "acme-lever": TransportError("offline")}
+    env.scan(Web(down), day=DAY2)
+    assert env.meta("2026-11-18")["totals"]["carried"] == 0
+    assert ids(env.read("scans/2026-11-18/postings.jsonl")) == ["greenhouse:steady:9"]
+    assert "greenhouse:steady:9" in env.roles()
+
+
+def test_a_latest_scan_file_that_is_not_utf8_stops_rank_with_a_plain_sentence(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    env.scan(Web({"acme-robotics": gh((1, "Data Analyst", "Austin, TX"))}))
+    (env.folder / "scans" / "2026-11-17" / "postings.jsonl").write_bytes(b"\xff\xfe{\"a\":1}\n")
+    code = cli.main(["rank", "--data-dir", str(env.folder)])
+    out = json.loads(env.capsys.readouterr().out)
+    assert code == 1 and out["ok"] is False
+    assert "internal error" not in out["error"] and "could not be read" in out["error"]
+
+
+def test_a_role_history_that_is_not_utf8_stops_the_scan_and_stays_as_it_was(make_env):
+    env = make_env([board("greenhouse", "acme-robotics")])
+    web = Web({"acme-robotics": gh((1, "Data Analyst", "Austin, TX"))})
+    env.scan(web)
+    history = env.folder / "roles" / "roles.jsonl"
+    history.write_bytes(b"\xff\xfe\x00 not text\n")
+    with pytest.raises(errors.UserError, match="could not be read"):
+        env.scan(web, day=DAY2)
+    assert history.read_bytes() == b"\xff\xfe\x00 not text\n"

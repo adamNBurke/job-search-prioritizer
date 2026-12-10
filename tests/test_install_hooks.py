@@ -168,3 +168,8 @@ def test_uninstall_removes_only_our_hooks(repo):
 def test_not_a_git_checkout_exits_with_config_error(tmp_path, capsys):
     assert install_hooks.main(["--repo", str(tmp_path)]) == install_hooks.EXIT_CONFIG
     assert "not a git checkout" in capsys.readouterr().err
+
+
+def test_install_hooks_header_names_the_python_the_hook_needs():
+    source = (REPO / "tools" / "install_hooks.py").read_text(encoding="utf-8")
+    assert 'requires-python = ">=3.11.4"' in source

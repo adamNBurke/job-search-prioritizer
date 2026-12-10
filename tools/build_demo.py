@@ -58,7 +58,7 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from jobsearch import cli, fetch, letters  # noqa: E402
+from jobsearch import cli, fetch, fsio, letters  # noqa: E402
 from jobsearch.fetch import TransportResponse  # noqa: E402
 from jobsearch.netguard import board_url  # noqa: E402
 
@@ -130,10 +130,8 @@ def configure_offline(setattr_: Callable[[object, str, object], None], boards_di
     full = json.loads((PIPELINE / "boards.json").read_text(encoding="utf-8"))
     keep = {slug for _, slug in DEMO_BOARDS}
     full["entries"] = [e for e in full["entries"] if e["slug"] in keep]
-    boards_dir.mkdir(parents=True, exist_ok=True)
     boards_file = boards_dir / "boards.json"
-    boards_file.write_text(json.dumps(full, indent=2, sort_keys=True) + "\n",
-                           encoding="utf-8", newline="\n")
+    fsio.write_json_atomic(boards_file, full)
     setattr_(directory, "DIRECTORY_PATH", boards_file)
     setattr_(clock, "now_utc", lambda: DEMO_DATE)
     setattr_(fetch, "_default_transport", _transport)
@@ -190,8 +188,7 @@ def _earlier_scan(workspace: Path) -> None:
     full_text = boards_file.read_text(encoding="utf-8")
     full = json.loads(full_text)
     full["entries"] = [e for e in full["entries"] if (e["ats"], e["slug"]) != EARLIER_LEFT_OUT]
-    boards_file.write_text(json.dumps(full, indent=2, sort_keys=True) + "\n",
-                           encoding="utf-8", newline="\n")
+    fsio.write_json_atomic(boards_file, full)
     demo_clock = clock.now_utc
     clock.now_utc = lambda: EARLIER_DATE
     try:

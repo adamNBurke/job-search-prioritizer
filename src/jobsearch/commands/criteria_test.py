@@ -6,8 +6,9 @@ Logic: resolve the data folder, score the latest scan against config/criteria.js
 roles in each tier at the current cutoffs, propose cutoffs with calibrate.propose, and write
 ranked/preview-<scan_date>.md with the funnel, the top three rejection reasons, the tier mix at
 the current and the proposed cutoffs and up to three sample titles per family. stdout carries
-only the counts and the proposed cutoffs. The counts come from calibrate.passing_with_caps, so a
-role a tier cap holds at B counts as B, the same as in the ranked files.
+only the counts and the proposed cutoffs. The counts come from calibrate.passing_with_caps and the funnel
+from the list output.merge_places makes, so a job posted in several places counts once and a job
+a tier cap holds at B counts as B, the same as in the ranked files.
 Guardrails: read-only except for the preview file, written atomically; no network. With no
 passing roles it says cutoffs cannot be proposed yet and names the top rejection reason. Posting
 text in the preview goes through output.md_escape. The file holds no wall-clock timestamp.
@@ -29,10 +30,6 @@ NAME = "criteria-test"
 HELP = "Preview how your config ranks your latest scan."
 SAMPLES_PER_FAMILY = 3
 NO_PROPOSAL = "No roles passed your filters, so cutoffs cannot be proposed yet."
-
-
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
 
 
 def _mix(counts: dict[str, int]) -> str:
@@ -58,7 +55,7 @@ def _preview(criteria: dict, rank_input: RankInput, scored: list[ScoredRole],
              output.funnel_text(funnel), ""]
     if reasons:
         lines += ["Top reasons roles were filtered out:"]
-        lines += [f"- {output.md_escape(r['label'])}: {r['count']}" for r in reasons]
+        lines += [output.reason_line(r) for r in reasons]
         lines += [""]
     tiers = {t["id"]: t["min_score"] for t in criteria["tiers"]}
     lines += [f"Tier mix at your current cutoffs (A at {tiers['A']}, B at {tiers['B']}): "
@@ -82,7 +79,7 @@ def run(args: argparse.Namespace) -> Result:
     tiers = {t["id"]: t["min_score"] for t in criteria["tiers"]}
     current = calibrate.counts_at(scores, tiers["A"], tiers["B"])
     proposal = calibrate.propose(scores)
-    funnel = output.build_funnel(rank_input, scored, criteria)
+    funnel = output.build_funnel(rank_input, output.merge_places(scored, criteria), criteria)
     reasons = output.top_reasons(
         output.rejection_counts(scored), rank_input.title_gate_dropped)
     path = f"{paths.LAYOUT['ranked']}/preview-{rank_input.scan_date}.md"

@@ -353,19 +353,25 @@ def sync_into(
         wanted = set(files)
         tracked = [p for p in _git(clone, "ls-files", "-z", env=env).stdout.split("\0") if p]
         stale = sorted(p for p in tracked if p not in wanted)
-        if stale:
-            payload = ("\0".join(stale) + "\0").encode("utf-8")
-            _git(clone, "rm", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=payload)
-        for rel in files:
-            source, target = export_dir / rel, clone / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_symlink() or target.exists():
-                target.unlink()
-            if source.is_symlink():
-                os.symlink(os.readlink(source), target)
-            else:
-                shutil.copy2(source, target)
-        _stage_all(clone, files, env)
+        try:
+            if stale:
+                payload = ("\0".join(stale) + "\0").encode("utf-8")
+                _git(clone, "rm", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=payload)
+            for rel in files:
+                source, target = export_dir / rel, clone / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_symlink() or target.exists():
+                    target.unlink()
+                if source.is_symlink():
+                    os.symlink(os.readlink(source), target)
+                else:
+                    shutil.copy2(source, target)
+            _stage_all(clone, files, env)
+        except (OSError, ExportError) as exc:
+            # The clone was clean before this step, so putting it back on HEAD loses nothing.
+            _git(clone, "reset", "-q", "--hard", "HEAD", env=env, check=False)
+            _git(clone, "clean", "-fdq", env=env, check=False)
+            raise ExportError(f"could not write the sync ({exc}); the clone was reset to its last commit") from exc
     if _git(clone, "diff", "--cached", "--quiet", env=env, check=False).returncode == 0:
         print("nothing to sync")
         return EXIT_OK

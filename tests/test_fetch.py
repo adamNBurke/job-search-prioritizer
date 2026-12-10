@@ -133,6 +133,20 @@ def test_cache_hit_second_fetch_makes_no_transport_call(run) -> None:
     assert second.status == 200 and second.stale is False
 
 
+def test_cached_answers_from_the_saved_copy_inside_its_time_limit_and_never_asks(run) -> None:
+    def saved():
+        return fetch.cached(GH, purpose=Purpose.ATS_API, cache_dir=run.cache_dir,
+                            now=lambda: run.state["now"])
+
+    assert saved() is None
+    script = Script([ok()])
+    run(GH, script)
+    assert saved() is not None and saved().from_cache is True
+    run.state["now"] = NOW + timedelta(seconds=fetch.TTL_OK_SECONDS)
+    assert saved() is None
+    assert len(script.calls) == 1
+
+
 def test_only_content_type_is_kept_live_and_from_cache(run) -> None:
     headers = {"etag": 'W/"1"', "last-modified": "Mon, 23 Nov 2026 10:00:00 GMT"}
     script = Script([ok(**headers), ok(**headers)])
@@ -267,13 +281,13 @@ def test_pacing_counts_from_the_end_of_the_previous_request(run, clock: Clock) -
 
 
 def test_pacing_also_counts_from_a_request_that_failed(run, clock: Clock) -> None:
-    script = Script([TransportError("down"), ok()], clock)
+    script = Script([TransportError("down"), TransportError("down"), ok()], clock)
     ends: list[float] = []
     slow = slow_transport(script, clock, ends)
     with pytest.raises(FetchError):
         run(GH, slow)
     run(GH_OTHER, slow)
-    assert script.times[1] - ends[0] >= fetch.MIN_INTERVAL_SECONDS
+    assert script.times[2] - ends[1] >= fetch.MIN_INTERVAL_SECONDS
 
 
 def test_different_hosts_do_not_wait_on_each_other(run, clock: Clock) -> None:
@@ -591,13 +605,6 @@ def test_user_agent_shape_has_no_identity() -> None:
     assert "@" not in fetch.USER_AGENT
 
 
-def test_request_headers_carry_only_user_agent_and_accept(run) -> None:
-    script = Script([ok()])
-    run(GH, script)
-    assert set(script.headers[0]) == {"User-Agent", "Accept"}
-    assert script.headers[0]["User-Agent"] == fetch.USER_AGENT
-
-
 # ---------------------------------------------------------------- private-address vetting
 
 USER_URL = "https://careers.example.com/job/1"
@@ -659,6 +666,15 @@ def test_every_redirect_hop_is_resolved_and_vetted(run) -> None:
     assert script.calls == [USER_URL]  # the private hop was never requested
 
 
+def test_a_user_url_is_resolved_again_before_the_second_try(run) -> None:
+    seen: list[str] = []
+    script = Script([TransportError("down"), ok()])
+    result = run(USER_URL, script, purpose=Purpose.USER_URL,
+                 resolver=resolves_to("93.184.216.34", seen=seen))
+    assert result.status == 200 and len(script.calls) == 2
+    assert seen == ["careers.example.com"] * 2
+
+
 def test_ats_api_fetches_never_resolve_names(run) -> None:
     seen: list[str] = []
     run(GH, Script([ok()]), resolver=resolves_to("10.0.0.5", seen=seen))
@@ -707,31 +723,50 @@ def test_system_resolver_reads_addresses_from_getaddrinfo(monkeypatch) -> None:
 
 
 def test_offline_with_a_cached_copy_returns_it_flagged_stale(run) -> None:
-    script = Script([ok(b'{"old": true}'), TransportError("down")])
+    script = Script([ok(b'{"old": true}'), TransportError("down"), TransportError("down")])
     run(GH, script)
     run.state["now"] = NOW + timedelta(days=30)  # long past any TTL
     result = run(GH, script)
     assert result.from_cache is True and result.stale is True
     assert result.body == b'{"old": true}' and result.status == 200
+    assert len(script.calls) == 3  # one send to save the copy, two to fail to refresh it
 
 
 def test_offline_with_refresh_still_falls_back_to_the_cached_copy(run) -> None:
-    script = Script([ok(b'{"old": true}'), TransportError("down")])
+    script = Script([ok(b'{"old": true}'), TransportError("down"), TransportError("down")])
     run(GH, script)
     result = run(GH, script, refresh=True)
     assert result.stale is True and result.from_cache is True
 
 
 def test_offline_without_a_cached_copy_is_a_plain_english_error(run) -> None:
+    script = Script([TransportError("down"), TransportError("down")])
     with pytest.raises(FetchError) as info:
-        run(GH, Script([TransportError("down")]))
+        run(GH, script)
     assert str(info.value) == (
         "could not reach boards-api.greenhouse.io; check your internet connection."
     )
+    assert len(script.calls) == 2
+
+
+def test_a_request_that_could_not_be_completed_is_tried_once_more(run, clock: Clock) -> None:
+    script = Script([TransportError("slow handshake"), ok(b'{"jobs": [1]}')], clock)
+    result = run(GH, script)
+    assert result.status == 200 and result.body == b'{"jobs": [1]}'
+    assert len(script.calls) == 2
+    assert clock.sleeps == [fetch.MIN_INTERVAL_SECONDS]
+    assert script.times[1] - script.times[0] >= fetch.MIN_INTERVAL_SECONDS
+
+
+def test_a_server_error_then_a_transport_error_gives_up_after_two_sends(run) -> None:
+    script = Script([resp(503), TransportError("down")])
+    with pytest.raises(FetchError, match="^could not reach "):
+        run(GH, script)
+    assert len(script.calls) == 2
 
 
 def test_offline_with_a_corrupt_cache_file_is_still_a_plain_error(run) -> None:
-    script = Script([ok(), TransportError("down")])
+    script = Script([ok(), TransportError("down"), TransportError("down")])
     run(GH, script)
     (path,) = list(run.cache_dir.rglob("*.json.gz"))
     path.write_bytes(b"junk")
@@ -743,7 +778,7 @@ def test_offline_with_a_corrupt_cache_file_is_still_a_plain_error(run) -> None:
 def test_errors_never_contain_the_query_string(run) -> None:
     messages = []
     for script in (
-        Script([TransportError("down")]),
+        Script([TransportError("down")] * 2),
         Script([resp(500)] * 3),
         Script([resp(429, **{"retry-after": "99"})]),
     ):

@@ -98,11 +98,6 @@ def test_an_empty_note_file_records_note_null(folder, capsys, text):
     assert mark_lines(folder)[0]["note"] is None
 
 
-def test_a_missing_note_argument_records_note_null(folder, capsys):
-    run_mark(capsys, folder, "--role", ROLE_A, "--verdict", "wrong")
-    assert mark_lines(folder)[0]["note"] is None
-
-
 def test_a_role_not_in_the_latest_ranked_file_is_refused_by_name(folder, capsys):
     out = run_mark(capsys, folder, "--role", "greenhouse:acme-robotics:9999999", "--verdict", "right")
     assert out["ok"] is False and "greenhouse:acme-robotics:9999999" in out["error"]
@@ -265,6 +260,15 @@ def test_a_newest_ranked_file_nested_too_deep_is_refused_as_damaged(folder):
     (folder / "ranked" / "ranked-2026-11-18.json").write_text("[" * 200_000, encoding="utf-8")
     with pytest.raises(UserError, match="The latest ranked file is damaged. Run rank again."):
         marks.load_ranked_role(folder, ROLE_A)
+
+
+def test_a_ranked_file_with_no_criteria_version_is_refused_as_damaged(folder):
+    (folder / "ranked" / "ranked-2026-11-18.json").write_text(
+        json.dumps({"schema_version": 1, "scan_date": "2026-11-18",
+                    "roles": [ranked_role(ROLE_A, "A", 70)]}), encoding="utf-8")
+    with pytest.raises(UserError, match="The latest ranked file is damaged. Run rank again."):
+        marks.add_mark(folder, ROLE_A, "right", None)
+    assert not (folder / "feedback" / "marks.jsonl").exists()
 
 
 def test_a_role_with_a_score_too_big_to_be_a_number_is_refused_as_damaged(folder):

@@ -13,7 +13,7 @@ carried forward (a file with no readable version is moved there first). The scan
 is written for the version just saved. After every successful build profile/summary.md is
 rendered by summaries.render_intake and written only when its bytes changed, so an
 unchanged rerun keeps its wrote list. The starter directory is counted against the user's
-industries and sizes, and fewer than 10 matching boards is said plainly.
+industries, sizes and countries, and fewer than 10 matching boards is said plainly.
 Guardrails: nothing is written when the answers have problems; they come back as a list. The
 config is validated before it is written. No network.
 resume_text and same_config are public because titles-apply rebuilds the config through the same
@@ -33,10 +33,6 @@ NAME = "criteria-build"
 HELP = "Build your scoring config from your interview answers."
 MIN_STARTER_BOARDS = 10
 NEXT = "Run sample for title discovery."
-
-
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
 
 
 def resume_text(folder) -> str:
@@ -98,12 +94,13 @@ def run(args: argparse.Namespace) -> Result:
     fsio.write_json_atomic(folder / paths.LAYOUT["scan_scope"], scope)
     wrote.append(paths.LAYOUT["scan_scope"])
 
-    matching = directory.count_matching(
+    matching = len(directory.select_boards(
         directory.load_directory(), scope["industries"], scope["sizes"],
-        scope["exclude_industries"])
+        scope["exclude_industries"], directory.allowed_countries(config)))
     notes = list(warnings)
     if matching < MIN_STARTER_BOARDS:
-        notes.append(f"Only {matching} starter boards match your industries and company sizes. "
+        notes.append(f"Only {matching} starter boards match your "
+                     "industries, company sizes and countries. "
                      "Add your own target companies or paste postings to see more roles.")
     families = len(config["title"]["families"])
     if families == 0:

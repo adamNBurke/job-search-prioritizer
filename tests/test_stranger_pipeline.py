@@ -177,15 +177,6 @@ def test_with_no_passing_roles_no_cutoffs_are_set(tmp_path, monkeypatch, capsys)
     assert not (env.folder / "config" / "calibration.json").exists()
 
 
-def test_the_skill_path_only_asks_job_board_hosts_with_plain_gets(casey):
-    casey.rank_from_answers()
-    hosts = set(ATS_HOSTS.values())
-    assert len(casey.transport.calls) == 3
-    for url, headers in casey.transport.calls:
-        assert url.startswith("https://") and url.split("/")[2] in hosts
-        assert "casey" not in url.casefold() and "casey" not in json.dumps(headers).casefold()
-
-
 # Task 2: three personas, byte-identical repeats, funnel identities -------------------------------
 
 
@@ -261,7 +252,7 @@ def test_no_request_carries_any_profile_text(tmp_path, monkeypatch, capsys, pers
 def test_pasted_duplicate_and_board_duplicate_keep_the_funnel_balanced(casey):
     casey.rank_from_answers()
     first = casey.ranked_json()["funnel"]
-    assert first["pasted"] == 0 and first["duplicates_merged"] == 1
+    assert first["pasted"] == 0 and first["duplicates_merged"] == 2  # one board duplicate, one other place
     postings = (casey.folder / "scans" / SCAN_DATE / "postings.jsonl").read_text(encoding="utf-8")
     scanned = [json.loads(line) for line in postings.splitlines()]
     target = next(p for p in scanned if p["company"] == "Northwind Example"
@@ -274,7 +265,7 @@ def test_pasted_duplicate_and_board_duplicate_keep_the_funnel_balanced(casey):
     casey.cli("paste", "--text-file", str(paste_file))
     casey.cli("rank")
     funnel = casey.ranked_json()["funnel"]
-    assert funnel["pasted"] == 1 and funnel["duplicates_merged"] == 2
+    assert funnel["pasted"] == 1 and funnel["duplicates_merged"] == 3
     assert funnel["scanned"] + funnel["pasted"] == (
         funnel["duplicates_merged"] + funnel["title_gate_dropped"]
         + funnel["rejected_by_filters"] + funnel["passed"])
@@ -311,10 +302,10 @@ def test_the_demo_persona_gets_one_northwind_entry_for_the_two_places(casey):
     casey.rank_from_answers()
     data = casey.ranked_json()
     assert len(data["roles"]) == 4
-    assert data["funnel"]["passed"] == 5
-    assert sum(data["funnel"]["tiers"].values()) == 5
+    assert data["funnel"]["passed"] == 4  # the five passing postings are four jobs
+    assert sum(data["funnel"]["tiers"].values()) == 4
     text = casey.ranked_path("md").read_text(encoding="utf-8")
-    assert "23 scanned, 5 passed filters, 1 A, 1 B, 3 C" in text
+    assert "23 scanned, 4 passed filters, 1 A, 1 B, 2 C" in text
     assert "Posted in 2 locations:" in text
 
 

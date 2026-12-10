@@ -27,10 +27,6 @@ NAME = "find-resume"
 HELP = "List resume or CV files by name in Desktop, Documents and Downloads, without opening them."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     listed, found, unusable, truncated = resume_finder.find_resume_files(Path.home())

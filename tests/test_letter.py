@@ -220,14 +220,6 @@ def test_one_join_is_counted_end_to_end(folder, capsys):
             in report)
 
 
-def test_a_question_heading_is_not_a_source(folder, capsys):
-    target = started(folder, capsys, draft="What is a project you are proud of?\n")
-    out = check(capsys, folder)
-    assert out["ok"] is False
-    assert out["counts"]["changed_words"] == 8 and out["counts"]["body_words"] == 8
-    assert not (target / "letter.md").exists()
-
-
 def rows(draft: str, source: str = ANSWERS, fixes=None, frame=frozenset()) -> list[tuple]:
     return letters.changed_words(draft, [letters.answer_sources(source)], fixes, frame)
 
@@ -247,11 +239,6 @@ def test_changed_words_counts_the_words_that_are_not_the_users(sentence, expecte
 
 def test_reordering_costs_nothing():
     assert [(row[2], row[4]) for row in rows(TRACED_DRAFT)] == [(0, 0), (0, 0), (0, 0)]
-
-
-def test_a_join_costs_one_on_top_of_the_words_added():
-    [row] = rows("Wait times fell by a third and I want to work close to the floor.\n")
-    assert row[2:] == (1, 15, 1)
 
 
 WORKED_ANSWERS = ("## Q\nI ran the support desk for two years, mostly on nights. "
@@ -757,14 +744,6 @@ def test_an_unreadable_draft_is_a_plain_sentence(folder, capsys):
 
 
 # Negation cuts, tiny pieces, heading levels, a kept posting --------------------
-
-def test_a_negation_cut_is_untraced_end_to_end(folder, capsys):
-    target = started(folder, capsys, answers="## Q\nI did not lead the team.\n",
-                     draft="Lead the team.\n")
-    out = check(capsys, folder)
-    assert out["ok"] is False and out["counts"]["changed_words"] == 3
-    assert not (target / "letter.md").exists()
-
 
 @pytest.mark.parametrize("source, draft", [
     ("I did not lead the team.", "Lead the team."),

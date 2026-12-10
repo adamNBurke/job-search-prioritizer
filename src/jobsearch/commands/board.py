@@ -33,10 +33,6 @@ NAME = "board"
 HELP = "Open the results board in your browser, or print its path when no browser can be opened."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def _may_open() -> bool:
     """False in CI and on a Linux session with no display, where opening could only block."""
     if os.environ.get("CI"):

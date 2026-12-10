@@ -41,7 +41,8 @@ def boards_with_injection(tmp_path: Path) -> Path:
     data["entries"].append({
         "company": "Injection Example", "ats": "greenhouse", "slug": INJECTION_SLUG,
         "industry": "software", "size": "51-200", "stage": "growth",
-        "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 3,
+        "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+        "tagged_on": "2026-11-17", "countries": [], "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 3,
     })
     data["entries"].sort(key=lambda e: (e["company"].casefold(), e["ats"]))
     target = tmp_path / "boards-with-injection.json"

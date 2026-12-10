@@ -46,9 +46,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-__all__ = ["Place", "parse_location", "parse_locations", "read_places", "user_place",
-           "in_regions", "place_matches", "title_places", "place_label", "EU_COUNTRIES"]
-
 _MAX_TEXT = 2000
 _MAX_PIECES = 25
 _MAX_TITLE = 300
@@ -520,16 +517,6 @@ def region_places(code: str) -> list[Place]:
     return []
 
 
-def _dedupe(places: list[Place]) -> list[Place]:
-    seen: set[Place] = set()
-    kept: list[Place] = []
-    for place in places:
-        if place not in seen:
-            seen.add(place)
-            kept.append(place)
-    return kept
-
-
 def read_places(texts: list[str]) -> tuple[list[Place], list[str]]:
     """Places from several strings, deduplicated in input order, and the parts nobody could read."""
     places: list[Place] = []
@@ -538,7 +525,7 @@ def read_places(texts: list[str]) -> tuple[list[Place], list[str]]:
         if isinstance(text, str):
             pieces = _split(text[:_MAX_TEXT])[:_MAX_PIECES]
             places += [p for piece in pieces for p in _parse_piece(piece, True, unread)]
-    return _dedupe(places), unread
+    return list(dict.fromkeys(places)), unread
 
 
 def parse_location(text: str) -> list[Place]:
@@ -600,12 +587,6 @@ _TITLE_NAMED = re.compile(
         r"\s+".join(re.escape(word) for word in key.split())
         for key in sorted(_TITLE_PHRASES, key=lambda k: (-len(k), k))) + r")(?!\w)",
     re.IGNORECASE)
-# The only short tokens read, and only in capitals: "Account Executive, US" but never "us".
-# A US state named right after a place ("Lima, Ohio", "Cairo, IL"), and the word before a place
-# that makes a state or province name ("New" + "Mexico"). Either makes the phrase a US place (or
-# part of a North American name) that shares its name with a foreign one, so it is not read
-# A Canadian province after a place ("Toronto, ON") is Canada, not a US place, so it is
-# read as one; "CA" is California, so it stays a US doubt.
 _STATE_NAMES = sorted(_US_STATES, key=lambda k: (-len(k), k))
 _STATE_AFTER = re.compile(
     r"\s*,?\s*(?:(?:" + "|".join(r"\s+".join(map(re.escape, k.split())) for k in _STATE_NAMES)
@@ -683,7 +664,7 @@ def title_places(title: str) -> list[Place]:
         if start >= used_to:
             places.append(place)
             used_to = end
-    return _dedupe(places)
+    return list(dict.fromkeys(places))
 
 
 def in_regions(places: list[Place], allow: list[str]) -> bool | None:

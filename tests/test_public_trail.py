@@ -28,13 +28,17 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 SELF = "tests/test_public_trail.py"
 
-REQUIREMENT_PREFIXES = "DISC|FDBK|INST|INTK|INTR|LNCH|LRN|LTR|OUT|PRIV|RANK|RES|RSCH|SCAN|SRC|TRAK|TRST|UPD|UPS"
+REQUIREMENT_PREFIXES = (
+    "BOARD|COST|DATA|DIR|DISC|DOC|EFF|FAST|FDBK|FEED|FIX|INST|INTK|INTR|LEAN|LNCH|LRN|LTR|OPEN|OPT|OUT|PRIV"
+    "|RANK|RES|RPST|RSCH|SCAN|SITE|SRC|TRAK|TRST|UPD|UPS"
+)
 TRAIL = re.compile(
     r"\.planning\b"
     r"|\b(?:STACK|PITFALLS|ROADMAP|REQUIREMENTS)\b"
-    r"|\b0[0-9]-(?:[0-9]{2}-)?[A-Z]+\.md\b"
+    r"|\b0[0-9](?:\.[0-9])?-(?:[0-9]{2}-)?[A-Z]+\.md\b"
     r"|\b(?:LD|D|IN)-[0-9]{2}\b|\b[AR]-[0-9]\b|\bSC[0-9]+\b"
-    r"|\b(?:WR|CR)-[A-C]?[0-9]{2}\b|\bG-0[0-9]-[0-9]+[a-z]?\b|\bT-0[0-9]-[0-9]{2}\b|\bL[0-9]#[0-9]+"
+    r"|\b(?:WR|CR)-[A-C]?[0-9]{2}\b|\bG-0[0-9]-[0-9]+[a-z]?\b|\bT-0[0-9](?:\.[0-9])?-[0-9]{2}\b|\bL[0-9]#[0-9]+"
+    r"|\bOI-[0-9]{2}\b|\bB[0-9]{2}-[0-9]{2}\b"
     r"|\b[0-9]{2}[01][0-9][0-3][0-9]-[a-z0-9]{3}\b|(?<![0-9:.-])\b0[1-3]-[0-9]{2}\b(?![-:0-9])"
     r"|\bUAT\b|\bPhase [0-9]|\b[Pp]lan 0[0-9]|\bquick task\b|\bAdam\b"
     r"|\b(?:decided|revised|decision of)(?: by \w+)?(?: on)? 20[0-9]{2}-[0-9]{2}-[0-9]{2}"
@@ -66,6 +70,8 @@ CATCH = [
     "quick task", "(Adam, 2026-11-18)", "decided 2026-11-17", "revised by Adam on 2026-11-18",
     "INTK-04", "ROADMAP SC5", "PITFALLS 11", "STACK.md", "01-SECURITY.md", ".planning/x.md",
     "at 5684aab", "at commit 120363f",
+    "OI-03", "B04-02", "T-07.1-01", "LEAN-01", "FAST-01", "FIX-02", "COST-03", "OPEN-04", "SITE-02",
+    "BOARD-04", "RPST-01", "07.1-CONTEXT.md",
 ]  # fmt: skip
 
 LEAVE = [

@@ -1,0 +1,12 @@
+{"boards_sampled":3,"coverage_note":"Sampled 23 postings from 3 boards on Greenhouse, Lever and Ashby across 3 industries. These boards lean toward tech and mid-market companies, so titles common at large enterprises, hospitals and government are under-counted.","industries_covered":["education","healthcare","media-entertainment"],"postings_sampled":23,"sample_date":"2026-11-17","skills_used":["budgeting","Excel","process improvement","Six Sigma","vendor management"],"titles":[
+{"examples":["Operations Manager"],"n_postings":5,"n_with_skills":4,"normalized":"operations manager","top_skills":["vendor management","budgeting","process improvement"]},
+{"examples":["Business Operations Manager"],"n_postings":2,"n_with_skills":2,"normalized":"business operations manager","top_skills":["Excel","process improvement","budgeting"]},
+{"examples":["Program Manager"],"n_postings":2,"n_with_skills":2,"normalized":"program manager","top_skills":["budgeting","process improvement","vendor management"]},
+{"examples":["Analytics Engineer"],"n_postings":2,"n_with_skills":0,"normalized":"analytics engineer","top_skills":[]},
+{"examples":["Data Analyst"],"n_postings":2,"n_with_skills":0,"normalized":"data analyst","top_skills":[]},
+{"examples":["Healthcare Data Analyst"],"n_postings":1,"n_with_skills":0,"normalized":"healthcare data analyst","top_skills":[]},
+{"examples":["Product Designer"],"n_postings":4,"n_with_skills":0,"normalized":"product designer","top_skills":[]},
+{"examples":["Recruiter"],"n_postings":1,"n_with_skills":0,"normalized":"recruiter","top_skills":[]},
+{"examples":["Technical Writer"],"n_postings":1,"n_with_skills":0,"normalized":"technical writer","top_skills":[]},
+{"examples":["UX Designer"],"n_postings":3,"n_with_skills":0,"normalized":"ux designer","top_skills":[]}
+]}

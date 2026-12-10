@@ -2,12 +2,16 @@
 
 Purpose: turn "scan my boards" into dated files the ranker reads, using only the shared fetch
 layer so every board request is cached, paced and refused when it should be.
-Logic: boards_for picks the boards (the starter directory narrowed by config/scan-scope.json,
-plus resolved boards from config/boards.local.json). fetch_boards reads each board through
-fetch.fetch with Purpose.ATS_API and the data folder cache. Boards on different hosts run on
+Logic: boards_for picks the boards (the starter directory narrowed by config/scan-scope.json
+and the user's countries, plus resolved boards from config/boards.local.json); reading_order puts
+the short list first (_short_list) and then the board read longest ago. fetch_boards reads each board
+through fetch.fetch with Purpose.ATS_API and the data folder cache. Boards on different hosts run on
 parallel worker threads (at most four, one per host); one worker takes its host's boards in
-directory order, and results are put back by original index, so completion order never shows in
-any output. HTTP 404 is "no_board", a FetchError, an unreadable answer or a stale cached copy
+reading order, and results are put back by original index, so completion order never shows in any
+output. The bounds are SCAN_REQUESTS_PER_HOST and SCAN_SECONDS_PER_HOST, counted per host because the fetch
+layer paces requests per host: a worker reads no more than that many boards from the network (a board that
+needs a retry still counts once) and starts none after that many seconds (a board answered from the saved copy costs none, so it is still read past a bound), and the boards it did not
+read wait for the next scan with status "waiting", carried like a failed board. No option or flag lifts them. HTTP 404 is "no_board", a FetchError, an unreadable answer or a stale cached copy
 (the network was down) is "failed" with its message, HTTP 200 is "ok" with parsed postings.
 run_scan applies the title gate (a family match and no excluded term), folds duplicates by
 dedupe.dedupe_key (the member of a group that already has a stored record is kept, else its lowest
@@ -20,23 +24,29 @@ first_seen kept. closed_roles lists the roles closed on the scan date, so a same
 reports the same list. Before the scan's own files, tracker.follow_scan appends the tool's status
 lines: a saved job is archived when its last open posting closed, and a job the tool archived is
 saved again when one of its postings is open again.
-Guardrails: a board that failed to answer never closes its roles: it is named in
-scan-meta with status failed and in the warnings. Workers only fetch and parse; every file write
+Guardrails: a board that failed to answer, or that waits for the next scan, never closes its roles: a failed board is named in
+scan-meta with status failed and in the warnings, and its last-read postings (from the newest earlier
+scan folder where it answered, if they still pass the title gate) are carried into this scan's
+postings.jsonl, so the ranked list keeps them; carried postings never touch a role record. Workers only fetch and parse; every file write
 happens on the main thread after results are assembled. If no board could be read at
 all (offline, every board failed) nothing is written and a UserError says so, so an empty scan
 never replaces the last good one. A re-run on the same day rewrites the same files; "new" roles
-are those whose first_seen is today. Only fetch.py touches the network.
+are those first seen today that no ranked scan of today had already found (seen_today, stored in
+scan-meta.json). Only fetch.py touches the network.
 QA checklist: new scan-meta fields are documented in docs/data-files.md in the same change;
-board entries stay in directory order.
+board entries stay in reading order.
 """
 
 from __future__ import annotations
 
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from jobsearch import clock, dedupe, directory, families, fetch, fsio, paths, roles_store, sources, tracker
+from jobsearch import (clock, dedupe, directory, families, fetch, fsio, marks, paths, roles_store,
+                       sources, tracker)
 from jobsearch.directory import BoardEntry, board_key
 from jobsearch.errors import UserError
 from jobsearch.fetch import Transport
@@ -48,12 +58,15 @@ _OTHER_STATUS = "The board returned HTTP {status}."
 _STALE = "could not be reached, and the saved copy is out of date, so this board was skipped."
 _UNREADABLE = "The board sent data this tool could not read."
 _MAX_FAILURE_LINES = 5
+SCAN_REQUESTS_PER_HOST = 150
+SCAN_SECONDS_PER_HOST = 150  # a count alone cannot hold the time: one host answers in 3 seconds a request, another in 1
+_now = time.monotonic  # the host worker's clock; a test replaces it
 
 
 @dataclass
 class BoardFetch:
     entry: BoardEntry
-    status: str  # "ok", "no_board" or "failed"
+    status: str  # "ok", "no_board", "failed" or "waiting" (a limit left it for the next scan)
     http_status: int | None
     from_cache: bool
     fetched_at: str | None
@@ -76,6 +89,11 @@ class ScanOutcome:
     warnings: list[str]
     wrote: list[str]
     notes: list[str] = field(default_factory=list)
+    carried: int = 0
+    skipped_field: int = 0
+    skipped_country: int = 0
+    waiting: int = 0
+    waiting_with_roles: int = 0
 
 
 def _read_json_file(path: Path, what: str) -> object:
@@ -121,25 +139,76 @@ def _local_entries(folder: Path) -> list[BoardEntry]:
     return entries
 
 
-def boards_for(folder: Path) -> list[BoardEntry]:
+def _selection(folder: Path, criteria: dict | None, short_list: set[str]
+               ) -> tuple[list[BoardEntry], int, int]:
+    """(boards, skipped by field, skipped by country): the directory narrowed by the scan scope and
+    the countries, then the boards the user named.
+
+    The country test is not applied to a directory entry on the short list: the user's own list is
+    better evidence that the employer hires where they are than the countries of the build date.
+    The field test (industries, sizes) still is."""
     entries = directory.load_directory()
+    scope: dict = {}
     scope_path = folder / paths.LAYOUT["scan_scope"]
     if scope_path.is_file():
         scope = _read_json_file(scope_path, "scan scope")
         if not isinstance(scope, dict):
             raise UserError("The scan scope file must be a JSON object.")
-        entries = directory.select_boards(
-            entries,
-            _string_list(scope, "industries", "scan scope"),
-            _string_list(scope, "sizes", "scan scope"),
-            _string_list(scope, "exclude_industries", "scan scope"),
-        )
-    seen = {board_key(e) for e in entries}
+    fields = (_string_list(scope, "industries", "scan scope"),
+              _string_list(scope, "sizes", "scan scope"),
+              _string_list(scope, "exclude_industries", "scan scope"))
+    in_field = directory.select_boards(entries, *fields)
+    in_country = {board_key(e) for e in directory.select_boards(
+        in_field, [], [], (), directory.allowed_countries(criteria) if criteria else [])}
+    selected = [e for e in in_field if board_key(e) in in_country or board_key(e) in short_list]
+    skipped_country = len(in_field) - len(selected)  # before the named boards, which are not in in_field
+    seen = {board_key(e) for e in selected}
     for local in _local_entries(folder):
         if board_key(local) not in seen:
             seen.add(board_key(local))
-            entries.append(local)
-    return entries
+            selected.append(local)
+    return selected, len(entries) - len(in_field), skipped_country
+
+
+def boards_for(folder: Path, criteria: dict | None = None) -> list[BoardEntry]:
+    return _selection(folder, criteria, set())[0]
+
+
+def _short_list(folder: Path, roles: dict[str, roles_store.RoleRecord],
+                changes: list[tracker.Change]) -> set[str]:
+    """The board keys a scan reads first: the boards the user named, the boards of every tier A or B
+    role in the newest ranked file (a damaged file counts as none, and no older one is tried), and
+    the board of every role the user saved, applied to or is interviewing for."""
+    keys = {board_key(e) for e in _local_entries(folder)}
+    try:
+        ranked = fsio.read_json(marks.newest_ranked_json(folder))
+        listed = ranked.get("roles") if isinstance(ranked, dict) else None
+    except (UserError, OSError, ValueError):
+        listed = None
+    for role in listed if isinstance(listed, list) else []:
+        if isinstance(role, dict) and role.get("tier") in ("A", "B"):
+            places = role.get("places")
+            ids = [role.get("role_id")]
+            ids += [p.get("role_id") for p in places if isinstance(p, dict)] if isinstance(
+                places, list) else []
+            keys.update(":".join(i.split(":")[:2]) for i in ids if isinstance(i, str))
+    for role_id in {c.role_id for c in changes}:
+        if role_id in roles and tracker.status_of(changes, [role_id]) in (
+                "saved", "applied", "interviewing"):
+            keys.add(roles[role_id].board_key)
+    return keys
+
+
+def reading_order(entries: list[BoardEntry], short_list: set[str],
+                  last_read: dict[str, str]) -> list[BoardEntry]:
+    """The order boards are read: the short list first; inside a group the board read longest ago
+    first, a board never read before any that was read, then the board with the most open postings
+    on the build date, then the board key. Equal inputs always give the same order."""
+    # shortcut: two groups, because no source that serves every field exists yet; add a third
+    # group when one does (phases 8 and 9).
+    return sorted(entries, key=lambda e: (
+        0 if board_key(e) in short_list else 1, last_read.get(board_key(e), ""),
+        -e.postings_at_verify, board_key(e)))
 
 
 def _fetch_one(folder: Path, entry: BoardEntry, refresh: bool,
@@ -167,9 +236,21 @@ def _fetch_one(folder: Path, entry: BoardEntry, refresh: bool,
         return BoardFetch(entry, "failed", None, False, None, error=_UNREADABLE)
 
 
+def _has_saved_copy(folder: Path, entry: BoardEntry) -> bool:
+    try:
+        return fetch.cached(board_url(entry.ats, entry.slug), purpose=Purpose.ATS_API,
+                            cache_dir=paths.cache_http_dir(folder)) is not None
+    except UrlRefused:
+        return False
+
+
 def fetch_boards(folder: Path, entries: list[BoardEntry], *, refresh: bool = False,
                  transport: Transport | None = None) -> list[BoardFetch]:
-    """Read every board; one worker per host, results in the order of `entries`."""
+    """Read the boards; one worker per host, results in the order of `entries`.
+
+    A worker reads at most SCAN_REQUESTS_PER_HOST boards from the network (a board that needs a
+    retry still counts once) and starts none once it has run for SCAN_SECONDS_PER_HOST seconds; a board answered from the saved copy costs none and is read past a bound. The boards it did not read are missing from the result (the caller marks them
+    waiting)."""
     if not entries:
         return []
     groups: dict[str, list[tuple[int, BoardEntry]]] = {}
@@ -177,7 +258,16 @@ def fetch_boards(folder: Path, entries: list[BoardEntry], *, refresh: bool = Fal
         groups.setdefault(ATS_HOSTS.get(entry.ats, entry.ats), []).append((index, entry))
 
     def work(items: list[tuple[int, BoardEntry]]) -> list[tuple[int, BoardFetch]]:
-        return [(index, _fetch_one(folder, entry, refresh, transport)) for index, entry in items]
+        done: list[tuple[int, BoardFetch]] = []
+        requests, started = 0, _now()
+        for index, entry in items:
+            if (requests >= SCAN_REQUESTS_PER_HOST or _now() - started >= SCAN_SECONDS_PER_HOST) and (
+                    refresh or not _has_saved_copy(folder, entry)):
+                continue  # past a bound only a board the saved copy answers is still read
+            fetched = _fetch_one(folder, entry, refresh, transport)
+            requests += 0 if fetched.from_cache else 1
+            done.append((index, fetched))
+        return done
 
     results: list[BoardFetch | None] = [None] * len(entries)
     with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
@@ -188,14 +278,14 @@ def fetch_boards(folder: Path, entries: list[BoardEntry], *, refresh: bool = Fal
     return [fetched for fetched in results if fetched is not None]
 
 
-def _board_meta(fetched: BoardFetch, kept: int) -> dict:
+def _board_meta(fetched: BoardFetch, kept: int, carried: int) -> dict:
     entry = fetched.entry
     return {
         "key": board_key(entry), "company": entry.company, "ats": entry.ats, "slug": entry.slug,
         "industry": entry.industry, "size": entry.size, "stage": entry.stage,
         "status": fetched.status, "http_status": fetched.http_status,
         "from_cache": fetched.from_cache, "fetched": len(fetched.postings), "kept": kept,
-        "error": fetched.error,
+        "carried": carried, "error": fetched.error,
     }
 
 
@@ -218,9 +308,75 @@ def _failure_warnings(fetches: list[BoardFetch]) -> list[str]:
         lines += [f"{f.entry.company}: {f.error}" for f in failed[:_MAX_FAILURE_LINES]]
         if len(failed) > _MAX_FAILURE_LINES:
             lines.append(f"And {len(failed) - _MAX_FAILURE_LINES} more boards could not be read.")
-    lines += [f"{f.entry.company}: no board was found at that address."
-              for f in fetches if f.status == "no_board"]
+    none = [f for f in fetches if f.status == "no_board"]
+    if none:
+        lines.append("No board was found for 1 company." if len(none) == 1
+                     else f"No board was found for {len(none)} companies.")
+    lines += [f"{f.entry.company}: no board was found at that address." for f in none]
     return lines
+
+
+def _history(folder: Path) -> tuple[dict[str, str], dict[str, Path]]:
+    """(last_read, sources): for each board key, the date of the newest scan where it answered, and
+    the newest scan folder its postings can be carried from.
+
+    The scans on disk are the record of a board's last read; the HTTP cache is not, because the user
+    may delete it. A board answered with status ok or no_board; its postings are carried from the
+    newest folder where it answered ok or was itself carried. A board whose newest answer was
+    no_board has no source, because that answer closed its roles. A folder whose summary cannot be
+    read is skipped."""
+    scans = folder / paths.LAYOUT["scans"]
+    last_read: dict[str, str] = {}
+    sources: dict[str, Path] = {}
+    settled: set[str] = set()
+    for day in sorted((p for p in scans.iterdir() if p.is_dir()) if scans.is_dir() else [],
+                      key=lambda p: p.name, reverse=True):
+        try:
+            meta = fsio.read_json(day / "scan-meta.json")
+        except (OSError, ValueError):
+            continue
+        listed = meta.get("boards") if isinstance(meta, dict) else None
+        for item in listed if isinstance(listed, list) else []:
+            key = item.get("key") if isinstance(item, dict) else None
+            if not isinstance(key, str):
+                continue
+            status, carried = item.get("status"), item.get("carried")
+            if status in ("ok", "no_board"):
+                last_read.setdefault(key, day.name)
+            held = isinstance(carried, int) and not isinstance(carried, bool) and carried > 0
+            if key not in settled and (status in ("ok", "no_board") or held):
+                settled.add(key)
+                if status != "no_board":
+                    sources[key] = day
+    return last_read, sources
+
+
+def _carry(sources: dict[str, Path], keys: list[str], compiled: families.CompiledFamilies,
+           roles: dict[str, roles_store.RoleRecord]) -> dict[str, list[Posting]]:
+    """The last-read postings of the boards in `keys` that still pass the current title gate and
+    whose stored role is not closed, by board key. A file or a line that cannot be read carries
+    nothing, and never stops the scan."""
+    wanted: dict[Path, list[str]] = {}
+    for key in keys:
+        if key in sources:
+            wanted.setdefault(sources[key], []).append(key)
+    found: dict[str, list[Posting]] = {}
+    for day, boards in wanted.items():
+        try:
+            text = fsio.read_text(day / "postings.jsonl")
+        except (OSError, ValueError):  # ValueError: bytes that are not UTF-8
+            continue
+        for line in text.split("\n"):  # "\n" only: the writers keep U+2028 raw inside strings
+            try:
+                posting = Posting.from_dict(json.loads(line))
+            except (ValueError, RecursionError, TypeError):
+                continue  # a blank, damaged or unreadable line carries nothing
+            key = f"{posting.ats}:{posting.board_slug}"
+            stored = roles.get(posting.role_id)
+            if (key in boards and title_gate(posting.title, compiled) is None
+                    and (stored is None or stored.status != "closed")):
+                found.setdefault(key, []).append(posting)
+    return found
 
 
 def _fold_duplicates(gate_kept: list[Posting], roles: dict[str, roles_store.RoleRecord],
@@ -269,10 +425,18 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
              transport: Transport | None = None) -> ScanOutcome:
     scan_date = clock.today_iso()
     compiled = families.compile_families(criteria)
-    entries = boards_for(folder)
+    roles = roles_store.load_roles(folder)
+    changes = tracker.read_changes(folder)[0]
+    short_list = _short_list(folder, roles, changes)
+    entries, skipped_field, skipped_country = _selection(folder, criteria, short_list)
     if not entries:
         raise UserError("No job boards are selected. Widen your industry or size choices.")
+    last_read, sources = _history(folder)
+    entries = reading_order(entries, short_list, last_read)
     fetches = fetch_boards(folder, entries, refresh=refresh, transport=transport)
+    reached = {board_key(f.entry) for f in fetches}
+    waiting = [BoardFetch(e, "waiting", None, False, None) for e in entries
+               if board_key(e) not in reached]
     readable = [f for f in fetches if f.status == "ok"]
     if not readable:
         raise UserError("No job board could be read. Check your internet connection and "
@@ -283,8 +447,10 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
     fetched_total = sum(len(board.postings) for board in readable)
     gate_kept = [p for board in readable for p in board.postings
                  if title_gate(p.title, compiled) is None]
-    roles = roles_store.load_roles(folder)
-    kept_postings, merged = _fold_duplicates(gate_kept, roles, tracker.read_changes(folder)[0])
+    carried = _carry(sources, [board_key(f.entry) for f in [*fetches, *waiting]
+                               if f.status in ("failed", "waiting")], compiled, roles)
+    carried_postings = [p for found in carried.values() for p in found]
+    kept_postings, merged = _fold_duplicates(gate_kept, roles, changes)
     dropped = fetched_total - len(gate_kept)
     merged_total = len(gate_kept) - len(kept_postings)
     per_board_kept: dict[str, int] = {}
@@ -293,8 +459,24 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
         per_board_kept[key] = per_board_kept.get(key, 0) + 1
 
     scan_folder = folder / paths.LAYOUT["scans"] / scan_date
+    # A scan whose list was never written has shown the user nothing, so the ids an earlier scan of
+    # this date found, and the postings pasted on it, count as seen only when its ranked list exists.
+    # shortcut: after a ranked scan of the date, a scan that finds more roles and stops before its
+    # list leaves those roles counted as seen by a third scan of the date, upgrade if a user reports
+    # roles that lost their New mark unseen.
+    ranked_today = folder / paths.LAYOUT["ranked"] / f"ranked-{scan_date}.json"
+    seen_today = None
+    if ranked_today.is_file():
+        pasted = [p for on, p in roles_store.load_pasted(folder) if on == scan_date]
+        pasted_keys = {dedupe.dedupe_key(p) for p in pasted}
+        # A posting pasted as text has an id of its own, so the scan's posting of the same job counts too.
+        seen_today = ({r.role_id for r in roles.values() if r.first_seen == scan_date}
+                      | {p.role_id for p in pasted}
+                      | {p.role_id for p in kept_postings if dedupe.dedupe_key(p) in pasted_keys})
     reopened = {r.role_id: r for r in _carried(scan_folder, roles, scan_date, "reopened_roles")}
     reposted = {r.role_id: r for r in _carried(scan_folder, roles, scan_date, "reposted_roles")}
+    # A role on a board that did not answer cannot have been taken down and reposted.
+    answered = {board_key(f.entry) for f in fetches if f.status in ("ok", "no_board")}
     for posting in kept_postings:
         folded = merged[posting.role_id]
         first_seen = scan_date
@@ -307,7 +489,7 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
             # A new id with the key of an earlier record is a repost: it links to the match seen
             # most recently (ties to the lowest id) and keeps the earliest first_seen.
             key = dedupe.dedupe_key(posting)
-            matches = [r for r in roles.values() if r.dedupe_key == key]
+            matches = [r for r in roles.values() if r.dedupe_key == key and r.board_key in answered]
             repost_of = None
             if matches:
                 first_seen = min([first_seen, *(m.first_seen for m in matches)])
@@ -339,7 +521,8 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
 
     kept_ids = {p.role_id for p in kept_postings}
     new_roles = _sorted_summaries(
-        [r for r in roles.values() if r.first_seen == scan_date and r.role_id in kept_ids])
+        [r for r in roles.values() if r.first_seen == scan_date and r.role_id in kept_ids
+         and r.role_id not in (seen_today or ())])
     closed_roles = _sorted_summaries(
         [r for r in roles.values() if r.status == "closed" and r.closed_on == scan_date])
     reopened_roles = _sorted_summaries(list(reopened.values()))
@@ -352,23 +535,31 @@ def run_scan(folder: Path, criteria: dict, *, refresh: bool = False,
     meta = {
         "schema_version": 1,
         "scan_date": scan_date,
+        "seen_today": sorted(seen_today) if seen_today is not None else None,
         "criteria_version": criteria["criteria_version"],
-        "boards": [_board_meta(f, per_board_kept.get(board_key(f.entry), 0)) for f in fetches],
+        "boards": [_board_meta(f, per_board_kept.get(board_key(f.entry), 0),
+                               len(carried.get(board_key(f.entry), [])))
+                   for f in [*fetches, *waiting]],
         "totals": {"fetched": fetched_total, "kept": len(kept_postings),
+                   "carried": len(carried_postings),
                    "title_gate_dropped": dropped, "duplicates_merged": merged_total},
+        "skipped": {"field": skipped_field, "country": skipped_country},
         "new_roles": new_roles,
         "reopened_roles": reopened_roles,
         "reposted_roles": reposted_roles,
         "closed_roles": closed_roles,
     }
-    fsio.write_jsonl_atomic(scan_folder / "postings.jsonl", [p.to_dict() for p in kept_postings])
+    fsio.write_jsonl_atomic(scan_folder / "postings.jsonl", [
+        p.to_dict() for p in sorted([*kept_postings, *carried_postings], key=lambda p: p.role_id)])
     fsio.write_json_atomic(scan_folder / "scan-meta.json", meta)
     roles_store.save_roles(folder, roles)
     return ScanOutcome(
         scan_date=scan_date, fetches=fetches, fetched_total=fetched_total,
         kept=len(kept_postings), title_gate_dropped=dropped, duplicates_merged=merged_total,
         new_roles=new_roles, reopened_roles=reopened_roles, closed_roles=closed_roles,
-        warnings=warnings, notes=notes,
+        warnings=warnings, notes=notes, carried=len(carried_postings),
+        skipped_field=skipped_field, skipped_country=skipped_country, waiting=len(waiting),
+        waiting_with_roles=sum(1 for f in waiting if carried.get(board_key(f.entry))),
         wrote=([paths.LAYOUT["tracker"]] if followed else []) + [paths.LAYOUT["roles_file"], f"{paths.LAYOUT['scans']}/{scan_date}/postings.jsonl",
                f"{paths.LAYOUT['scans']}/{scan_date}/scan-meta.json"],
     )

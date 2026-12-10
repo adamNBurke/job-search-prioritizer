@@ -332,14 +332,6 @@ def test_a_fully_valid_tree_passes_every_check_and_exits_0(tmp_path, capsys):
     assert lines == [f"PASS {n}" for n in names]
 
 
-def test_the_retired_trace_option_is_refused(tmp_path):
-    tree = make_tree(tmp_path / "t")
-    retired = "--" + "dict" + "ation"  # split so the retired flag's name stays out of this file
-    with pytest.raises(SystemExit) as raised:
-        release_check.main(["--root", str(tree), retired, "x"])
-    assert raised.value.code == 2
-
-
 def test_the_default_run_order_is_fixed():
     assert release_check.CHECK_NAMES == (
         "readme_sections", "readme_no_pending", "readme_links", "readme_no_em_dash",

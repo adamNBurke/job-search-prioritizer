@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11.4"
 # dependencies = []
 # ///
 """Leak gate: fail the build when a personal identifier or LinkedIn fetch code is about to ship.
@@ -166,11 +166,6 @@ def _fold(text: str, invisible_as: str) -> str:
 def normalize(text: str) -> str:
     """One normal form for matching: NFKC, NFKD minus accents, invisible characters deleted, casefold, dashes to spaces."""
     return _fold(text, "")
-
-
-def normalize_spaced(text: str) -> str:
-    """Like normalize, but an invisible character stands for a space, so Jane<ZWSP>Doe reads as two words."""
-    return _fold(text, " ")
 
 
 def light_normalize(text: str) -> str:
@@ -392,7 +387,8 @@ def _numeric_date_variants(year: int, month: int, day: int) -> set[str]:
     for sep in ("/", "-", "."):
         variants |= {f"{mm}{sep}{dd}{sep}{yyyy}" for mm, dd in pairs}
         variants |= {f"{dd}{sep}{mm}{sep}{yyyy}" for mm, dd in pairs}
-    variants |= {f"{mm}/{dd}/{yy}" for mm, dd in pairs}
+        variants |= {f"{mm}{sep}{dd}{sep}{yy}" for mm, dd in pairs}
+        variants |= {f"{dd}{sep}{mm}{sep}{yy}" for mm, dd in pairs}
     return variants
 
 
@@ -467,7 +463,7 @@ def denylist_hits(text: str, matchers: list[tuple[Term, Matcher]]) -> list[tuple
         return []
     # Two readings of the line: invisible characters deleted, and invisible characters read as a
     # space (a zero-width space is often typed where a space belongs). A term hits on either.
-    deleted, spaced = normalize(text), normalize_spaced(text)
+    deleted, spaced = normalize(text), _fold(text, " ")
     lines = [form for form in dict.fromkeys((deleted, spaced)) if form]
     hits = []
     for term, matcher in matchers:
@@ -601,7 +597,7 @@ def _home_rule(line: str, policy: dict) -> bool:
     placeholders = {name.lower() for name in policy["home_path_placeholders"]}
     for found in _HOME_PATH.finditer(line):
         name = found.group(1).lower()
-        if name in placeholders or name.strip("<>") in placeholders:
+        if name in placeholders:
             continue
         if name[0] in _PLACEHOLDER_START:
             continue
@@ -847,6 +843,9 @@ def sentinel_variants(term: Term) -> list[str]:
         variants.append(base[:1] + "\ufe0f" + base[1:])
     elif term.kind == "phone" and len(base) > 1:
         variants.append(base[:1] + "\u200b" + base[1:])
+    elif term.kind == "date" and (parsed := parse_date(term.text)):
+        # A day-first numeric form, so the self-test covers more than the spelled-out render.
+        variants.append(f"{parsed[2]:02d}.{parsed[1]:02d}.{parsed[0]}")
     return variants
 
 

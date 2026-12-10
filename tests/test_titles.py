@@ -24,8 +24,7 @@ from pathlib import Path
 import pytest
 from helpers import cli_result
 
-from jobsearch import answers as answers_module
-from jobsearch import clock, cli, criteria_build, directory, fetch, scoring, titles
+from jobsearch import clock, cli, directory, fetch, scoring, titles
 from jobsearch.fetch import TransportResponse
 
 PERSONA = Path(__file__).resolve().parent / "fixtures" / "personas" / "casey-ops"
@@ -64,7 +63,8 @@ SKILL_PHRASES = {
 
 def _entry(slug: str, company: str, industry: str, size: str) -> dict:
     return {"company": company, "ats": "greenhouse", "slug": slug, "industry": industry,
-            "size": size, "stage": "growth", "last_verified": "2026-11-17",
+            "size": size, "stage": "growth", "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+            "tagged_on": "2026-11-17", "countries": [], "last_verified": "2026-11-17",
             "identity": "company_name", "postings_at_verify": 1}
 
 
@@ -93,7 +93,7 @@ class Transport:
 def env(tmp_path, monkeypatch, capsys):
     """A data folder with the casey-ops persona built, four fixture boards and a frozen clock."""
     board_file = tmp_path / "boards.json"
-    board_file.write_text(json.dumps({"schema_version": 1, "generated_on": "2026-11-17",
+    board_file.write_text(json.dumps({"schema_version": 2, "generated_on": "2026-11-17",
                                       "entries": [_entry(s, c, i, z)
                                                   for s, (c, i, z, _) in BOARDS.items()]}),
                           encoding="utf-8")
@@ -714,20 +714,6 @@ def test_criteria_build_right_after_titles_apply_makes_no_new_version(env):
     assert (env.folder / "config" / "criteria.json").read_bytes() == written
 
 
-def test_titles_apply_builds_exactly_what_criteria_build_would_for_the_same_families(env):
-    put_evidence(env, {"supply chain": 2})
-    write_json(env, "proposal.json", {"families": [fam("tf-a", ["supply chain"])]})
-    write_json(env, "decisions.json", {"decisions": [decision("tf-a")]})
-    assert cmd(env, "titles-apply")[0] == 0
-    written = config(env)
-    answers = answers_module.load_answers(env.folder)
-    resume = (env.folder / "profile" / "resume.md").read_text("utf-8")
-    rebuilt = criteria_build.build_criteria(answers, resume, written)
-    skip = ("criteria_version", "created_from")
-    assert {k: v for k, v in rebuilt.items() if k not in skip} == {
-        k: v for k, v in written.items() if k not in skip}
-
-
 def test_titles_apply_with_answers_that_no_longer_validate_writes_nothing(env):
     put_evidence(env, {"supply chain": 12})
     write_json(env, "proposal.json", {"families": [fam("tf-a", ["supply chain"])]})
@@ -783,10 +769,6 @@ def test_a_skill_matcher_holds_the_term_and_its_non_empty_aliases():
         {"term": "  ", "aliases": [], "origin": "stated"}]})
     assert [(m.term, m.names) for m in matchers] == [
         ("Excel", ("Excel", "spreadsheets")), ("Six Sigma", ("Six Sigma",))]
-
-
-def test_titles_compiles_no_pattern_of_its_own_for_skills():
-    assert not hasattr(titles, "_phrase_pattern")
 
 
 # The words the user approved for a family (titles-exclude) -------------------

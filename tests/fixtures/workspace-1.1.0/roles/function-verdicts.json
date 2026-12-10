@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "verdicts": [
+    {
+      "role_id": "greenhouse:northwind-example:4100001",
+      "verdict": "keep",
+      "reason": "Fits the operations work Casey is looking for."
+    },
+    {
+      "role_id": "lever:harbor-example:a1000001-0000-4000-8000-000000000006",
+      "verdict": "keep",
+      "reason": "Fits the operations work Casey is looking for."
+    },
+    {
+      "role_id": "greenhouse:northwind-example:4100009",
+      "verdict": "reject",
+      "reason": "The description shows a different function."
+    }
+  ]
+}

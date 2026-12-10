@@ -5,8 +5,8 @@ A and B cutoffs so rank uses them.
 Logic: resolve the data folder, score the latest scan, compute the proposal again so
 config/calibration.json records it next to what was accepted, then calibrate.accept writes the
 integers into the tiers as a new criteria_version and the calibration record. The proposal and
-the tier counts use calibrate.passing_with_caps, so a role a tier cap holds at B counts as B,
-the same as in the ranked files.
+the tier counts use calibrate.passing_with_caps, so a job posted in several places counts once
+and a job a tier cap holds at B counts as B, the same as in the ranked files.
 Guardrails: the cutoffs arrive as text and are checked in code, so a typo is a plain sentence and
 changes nothing. An A cutoff not above the B cutoff, a value outside 1 to 100 and a non-integer
 are refused before any file is written. No network.
@@ -47,7 +47,7 @@ def run(args: argparse.Namespace) -> Result:
     scores = calibrate.passing_with_caps(scored)
     version = calibrate.accept(
         folder, criteria, a_min, b_min, scan_date=rank_input.scan_date,
-        proposal=calibrate.propose(scores))
+        scan_fetched=rank_input.fetched_total, proposal=calibrate.propose(scores))
     mix = calibrate.counts_at(scores, a_min, b_min)
     return Result(
         ok=True, command=NAME,

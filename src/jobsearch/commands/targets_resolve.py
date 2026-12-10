@@ -30,10 +30,6 @@ _CONFIRM_NEXT = ("Ask the user to confirm each needs_confirmation board, record 
 _SCAN_NEXT = "Run scan to read the resolved boards."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     outcome = targets.resolve_targets(folder)

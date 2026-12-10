@@ -14,7 +14,11 @@ pasted always equals duplicates_merged plus title-gate drops plus the facts hand
 Every fact also carries function_verdict: the one-line reason from a reject entry in
 roles/function-verdicts.json, read through verdicts.load_verdicts, or None. It is an input like
 the scan, so rank, criteria-test and function-review all apply the same verdicts, and
-filters.apply_filters turns it into a counted rejection. It can only hide a role.
+filters.apply_filters turns it into a counted rejection. It can only hide a role. A result holds
+for the whole job (the same company and title, dedupe.role_key): a posting with no result of its
+own takes its job's, a reject when any posting of the job was rejected, so one job in five cities
+is one read and a later posting of a read job is never read again. A posting's own result always
+wins. RankInput.read holds the role ids that count as read, by their own result or their job's.
 previous_scan_date(folder, scan_date) names the scan before the latest one, or None on a first
 scan, so output.new_roles can say which roles are new since then.
 Guardrails: every file is read as UTF-8 through fsio and every Posting through Posting.from_dict,
@@ -28,11 +32,11 @@ QA checklist: a new field on RoleRecord needs a default so older roles.jsonl lin
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from jobsearch import fsio, paths, verdicts
-from jobsearch.dedupe import dedupe_key
+from jobsearch.dedupe import dedupe_key, role_key
 from jobsearch.errors import UserError
 from jobsearch.models import Posting
 
@@ -74,6 +78,11 @@ class RankInput:
     duplicates_merged: int
     pasted_total: int
     facts: list[RoleFacts]
+    carried_total: int = 0  # postings kept from boards the scan did not read; 0 before this field
+    read: frozenset[str] = frozenset()  # role ids with a stored result, their own or their job's
+    # The ids an earlier ranked scan of this date found; None on a first scan of a date and in a folder
+    # written before this field.
+    seen_today: frozenset[str] | None = None
 
 
 def roles_path(folder: Path) -> Path:
@@ -87,7 +96,7 @@ def pasted_path(folder: Path) -> Path:
 def _read_lines(path: Path, what: str) -> list[dict]:
     try:
         text = fsio.read_text(path)
-    except OSError:
+    except (OSError, ValueError):  # ValueError: bytes that are not UTF-8
         raise UserError(f"The {what} file could not be read.") from None
     records: list[dict] = []
     # Split on "\n" only: the writers keep U+2028, U+2029 and U+0085 raw inside JSON strings, and
@@ -168,6 +177,34 @@ def load_pasted(folder: Path) -> list[tuple[str, Posting]]:
     return found
 
 
+def _apply_job_results(
+    facts: list[RoleFacts], roles: dict[str, RoleRecord], pasted: list[tuple[str, Posting]],
+    rejected: dict[str, str], reviewed: frozenset[str],
+) -> tuple[list[RoleFacts], frozenset[str]]:
+    """Give every posting of a read job its job's result; a posting's own result stays."""
+    names = {role_id: (role.company, role.title) for role_id, role in roles.items()}
+    names.update((p.role_id, (p.company, p.title)) for _, p in pasted)
+    names.update((f.posting.role_id, (f.posting.company, f.posting.title)) for f in facts)
+    job_of = {role_id: role_key(*names[role_id]) for role_id in sorted(reviewed) if role_id in names}
+    job_reject: dict[str, str] = {}
+    for role_id in sorted(rejected):  # the lowest role id wins when a job holds several rejects
+        if role_id in job_of:
+            job_reject.setdefault(job_of[role_id], rejected[role_id])
+    read_jobs = set(job_of.values())
+    out: list[RoleFacts] = []
+    read: set[str] = set()
+    for fact in facts:
+        role_id, key = fact.posting.role_id, role_key(fact.posting.company, fact.posting.title)
+        if role_id in reviewed:
+            read.add(role_id)
+        elif key in read_jobs:
+            read.add(role_id)
+            if key in job_reject:
+                fact = replace(fact, function_verdict=job_reject[key])
+        out.append(fact)
+    return out, frozenset(read)
+
+
 def load_rankable(folder: Path) -> RankInput:
     scan_dir = latest_scan_dir(folder)
     if scan_dir is None:
@@ -185,7 +222,7 @@ def load_rankable(folder: Path) -> RankInput:
                 board.get("industry"), board.get("size"), board.get("stage"))
 
     roles = load_roles(folder)
-    rejected_by_reading, _reviewed = verdicts.load_verdicts(folder)
+    rejected_by_reading, reviewed = verdicts.load_verdicts(folder)
     scan_date = str(meta.get("scan_date", scan_dir.name))
     facts: list[RoleFacts] = []
 
@@ -211,7 +248,8 @@ def load_rankable(folder: Path) -> RankInput:
     seen_ids = {fact.posting.role_id for fact in facts}
     seen_keys = {dedupe_key(fact.posting) for fact in facts}
     pasted_total = pasted_merged = 0
-    for pasted_on, posting in sorted(load_pasted(folder), key=lambda item: item[1].role_id):
+    pasted = load_pasted(folder)
+    for pasted_on, posting in sorted(pasted, key=lambda item: item[1].role_id):
         pasted_total += 1
         key = dedupe_key(posting)
         if posting.role_id in seen_ids or key in seen_keys:
@@ -225,6 +263,7 @@ def load_rankable(folder: Path) -> RankInput:
             function_verdict=rejected_by_reading.get(posting.role_id)))
 
     facts.sort(key=lambda f: f.posting.role_id)
+    facts, read = _apply_job_results(facts, roles, pasted, rejected_by_reading, reviewed)
     totals = meta.get("totals")
     return RankInput(
         scan_date=scan_date,
@@ -233,4 +272,8 @@ def load_rankable(folder: Path) -> RankInput:
         duplicates_merged=_count(totals, "duplicates_merged") + pasted_merged,
         pasted_total=pasted_total,
         facts=facts,
+        carried_total=_count(totals, "carried") if isinstance(totals, dict) and "carried" in totals else 0,
+        read=read,
+        seen_today=(frozenset(i for i in seen if isinstance(i, str))
+                    if isinstance(seen := meta.get("seen_today"), list) else None),
     )

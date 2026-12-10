@@ -4,7 +4,8 @@ Purpose: one polite, bounded, auditable path to the network for the whole tool.
 Logic: every URL passes netguard.check_url before the cache or the network is touched, and
 again on every redirect hop. Requests to one host run one at a time, each starting at least
 MIN_INTERVAL_SECONDS after the previous one finished. 429 and 5xx answers are retried up to three attempts in all,
-honoring Retry-After up to 30 seconds. A body over MAX_BODY_BYTES is refused. 200 and 404
+honoring Retry-After up to 30 seconds. A request the transport could not complete is tried once
+more, after the same pacing and address check. A body over MAX_BODY_BYTES is refused. 200 and 404
 answers are cached gzip-compressed; when the network is down, the cached copy is returned
 flagged stale.
 A USER_URL host is also resolved before every request and on every redirect hop, and is
@@ -82,7 +83,7 @@ UNKNOWN_SHAPE = "The board returned data in a shape this tool does not recognize
 
 
 class TransportError(OSError):
-    """The request could not be completed (DNS, connection, timeout)."""
+    """The request could not be completed (DNS, connection, timeout); _request tries it once more."""
 
 
 @dataclass
@@ -319,6 +320,10 @@ def _request(
             _wait_turn(host, clock, sleep)
             try:
                 raw = send(target, headers)
+            except TransportError:
+                if attempt > 1:  # one more try for a request that could not be completed, then the caller's fallback
+                    raise
+                continue
             finally:
                 _pace_last[host] = clock()  # spacing runs from completion, even on failure
             if len(raw.body) > MAX_BODY_BYTES:
@@ -335,7 +340,15 @@ def _request(
                 )
             if delay > 0:
                 sleep(delay)
-    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def cached(url: str, *, purpose: Purpose, cache_dir: Path,
+           now: Callable[[], datetime] | None = None) -> FetchResult | None:
+    """The saved copy of `url` if it is still inside its time limit, else None. Never a request."""
+    check_url(url, purpose)
+    entry = _read_cache(_cache_path(cache_dir, url))
+    current_time = now if now is not None else program_clock.now_utc
+    return _hit(entry, current_time()) if entry is not None else None
 
 
 def fetch(
@@ -380,8 +393,6 @@ def fetch(
                 raise FetchError("The board sent too many redirects.")
             target = urljoin(target, location)
             host = check_url(target, purpose)  # every hop is checked before it is requested
-        else:  # pragma: no cover - the loop always breaks or raises
-            raise FetchError("The board sent too many redirects.")
     except TransportError:
         entry = _read_cache(path)
         stale = _hit(entry, None, stale=True) if entry is not None else None

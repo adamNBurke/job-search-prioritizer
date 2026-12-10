@@ -22,24 +22,25 @@ Apply: <https://job-boards.example.com/northwind-example/jobs/4100001>
 
 ## Where the roles came from
 
-- Boards read: 3
+- Checked all 3 company job boards in your search.
 - Boards that failed: none
 - Postings fetched: 23
+- Postings kept from boards not read in this scan: 0
 - Postings you pasted: 1
-- Duplicates merged: 1
+- Duplicate postings merged: 2
 
 ## What was filtered out
 
-- Title outside your approved families: 14
-- Work arrangement: 2
-- Pay: 1
-- Hidden after reading the description: 0
+- Title outside your approved families: 14 postings
+- Work arrangement: 2 postings
+- Pay: 1 posting
+- Hidden after reading the description: 0 jobs
 
 ## What is left
 
-- Passed your filters: 6
+- Passed your filters: 5
 - Tier A: 1
 - Tier B: 1
-- Tier C: 4
+- Tier C: 3
 
-23 scanned, 1 pasted, 6 passed filters, 1 A, 1 B, 4 C
+23 scanned, 1 pasted, 5 passed filters, 1 A, 1 B, 3 C

@@ -25,8 +25,8 @@ Run the start skill. It asks the user to pick a data folder they own, outside th
 ## The results board and the rerun
 
 - `board.html` sits at the root of the user's data folder and is rebuilt by every `rank`. It is one static page with no script, so it opens from disk. It lists every tier A and B role that has no status once, new roles first and marked, and each role's detail shows the points each line added to its score. Its tracker rail holds the roles with a status, one lane for each of saved, applied, interviewing and rejected. Its shape is in [`docs/data-files.md`](data-files.md) under "board.html".
-- A rerun is the scan skill again. The top of `ranked/funnel-<date>.md` is the rerun lead: the tier A and B roles that are new since the earlier scan, or a sentence saying nothing is new.
-- The `board` command, which the scan skill runs, opens `board.html` in the user's browser, or prints its path when it cannot open it. The scan skill runs it after a rank when something is new, and when the user asks to open the board again.
+- A rerun is the scan skill again. The top of `ranked/funnel-<date>.md` is the rerun lead: the best 25 tier A and B roles that are new since the earlier scan, or a sentence saying nothing is new.
+- The `board` command, which the scan skill runs, opens `board.html` in the user's browser, or prints its path when it cannot open it. The scan skill always runs it before a re-scan or a target-company scan, and the board opens when one exists. It also runs it after a rank when something is new, and when the user asks to open the board again.
 
 ## Rules every skill follows
 
@@ -44,8 +44,5 @@ Run the start skill. It asks the user to pick a data folder they own, outside th
 
 ## What the tool will not do
 
-- It will not access LinkedIn in any form, including read-only.
-- It will not apply, fill in forms or submit anything for the user.
-- It will not write a cover letter in words the user did not supply.
 - It will not rank roles it has not read from a public job board or from text the user pasted.
 - It will not tailor or render a resume. That is planned for a later release.

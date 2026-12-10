@@ -38,7 +38,7 @@ HEADINGS = (
 )
 CRITERION_IDS = ["title_fit", "skills", "level", "pay", "location", "freshness", "industry",
                  "company_size", "company_stage"]
-FUNNEL_KEYS = ("scanned", "pasted", "duplicates_merged", "title_gate_dropped",
+FUNNEL_KEYS = ("scanned", "carried", "pasted", "duplicates_merged", "title_gate_dropped",
                "rejected_by_filters", "passed", "tiers")
 
 
@@ -67,6 +67,7 @@ def test_the_document_has_no_em_dash():
     ("Industries", directory.INDUSTRIES),
     ("Sizes", directory.SIZES),
     ("Stages", directory.STAGES),
+    ("Tag bases", directory.TAG_BASES),
 ])
 def test_directory_vocabularies_equal_the_documented_lists(heading, expected):
     assert tuple(bullets(_section(heading, "###"))) == expected
@@ -88,7 +89,8 @@ def test_criterion_result_fields_are_all_named_in_evaluator_params():
 def test_rank_input_counts_and_funnel_keys_are_named_in_ranked_outputs():
     section = _section("Ranked outputs")
     ticks = _ticks(section)
-    counts = ("fetched_total", "title_gate_dropped", "duplicates_merged", "pasted_total")
+    counts = ("fetched_total", "carried_total", "title_gate_dropped", "duplicates_merged",
+              "pasted_total")
     rank_fields = {f.name for f in dataclasses.fields(roles_store.RankInput)}
     assert set(counts) <= rank_fields
     for name in counts:
@@ -99,7 +101,7 @@ def test_rank_input_counts_and_funnel_keys_are_named_in_ranked_outputs():
 
 def test_the_two_funnel_identities_are_written_down():
     section = _section("Ranked outputs")
-    assert ("`scanned + pasted = duplicates_merged + title_gate_dropped + "
+    assert ("`scanned + carried + pasted = duplicates_merged + title_gate_dropped + "
             "rejected_by_filters + passed`") in section
     assert "`A + B + C = passed`" in section
 
@@ -156,22 +158,6 @@ def test_every_documented_file_path_is_in_the_layout():
                  "writing_samples", "settings", "notices", "intake_summary", "board"):
         assert f"`{paths.LAYOUT[name]}`" in text, name
     assert "titles/" in text
-
-
-def test_the_layout_carries_the_phase_two_names():
-    expected = {
-        "answers": "profile/answers.json", "resume_md": "profile/resume.md",
-        "profile_source": "profile/source", "scan_scope": "config/scan-scope.json",
-        "targets": "config/targets.json", "boards_local": "config/boards.local.json",
-        "calibration": "config/calibration.json", "roles_file": "roles/roles.jsonl",
-        "pasted": "roles/pasted.jsonl", "titles": "titles", "marks": "feedback/marks.jsonl",
-        "function_worklist": "roles/function-worklist.json",
-        "function_verdicts": "roles/function-verdicts.json",
-    }
-    for name, path in expected.items():
-        assert paths.LAYOUT[name] == path
-    # the whole layout is pinned by test_layout_matches_documented_table in tests/test_contracts.py
-    assert paths.LAYOUT["writing_samples"] == "profile/samples"
 
 
 def test_the_function_review_files_are_documented_with_the_code_s_fields_and_limits():

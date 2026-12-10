@@ -242,3 +242,28 @@ def test_render_titles_is_deterministic_and_needs_no_clock():
     assert "- Alpha (found in the sample): 4 of 100 sampled postings ask for your skills. " \
            "Skills they share: Excel." in text
     assert text.split("## Dropped")[1].strip().startswith("- Beta")
+
+
+def test_reading_lines_say_what_was_checked_what_waits_and_what_was_left_out():
+    lines = summaries.reading_lines
+    assert lines(0, 0, 0, 5, 5) == []
+    assert lines(1, 0, 0, 0, 0) == ["Checked the 1 company job board in your search."]
+    assert lines(3, 0, 0, 0, 0) == ["Checked all 3 company job boards in your search."]
+    head = "Checked 3 of the 4 company job boards in your search. "
+    assert lines(3, 1, 0, 0, 0) == [head + "The other 1 waits for the next scan."]
+    assert lines(3, 1, 1, 0, 0) == [head + "The other 1 waits for the next scan, and its roles "
+                                    "from an earlier scan stay on your list."]
+    head = "Checked 2 of the 5 company job boards in your search. "
+    assert lines(2, 3, 0, 0, 0) == [head + "The other 3 wait for the next scan."]
+    assert lines(2, 3, 3, 0, 0) == [head + "The other 3 wait for the next scan, and their roles "
+                                    "from an earlier scan stay on your list."]
+    assert lines(2, 3, 1, 0, 0) == [head + "The other 3 wait for the next scan, and the roles of 1 "
+                                    "of them, read on an earlier scan, stay on your list."]
+    assert lines(2, 3, 2, 0, 0) == [head + "The other 3 wait for the next scan, and the roles of 2 "
+                                    "of them, read on an earlier scan, stay on your list."]
+    assert lines(2, 0, 0, 4, 7)[1:] == [
+        "Left out 4 boards outside your industries and company sizes, and 7 outside your "
+        "countries."]
+    assert lines(2, 0, 0, 1, 0)[1:] == ["Left out 1 board outside your industries and company sizes."]
+    assert lines(2, 0, 0, 0, 1)[1:] == ["Left out 1 board outside your countries."]
+    assert lines(2, 0, 0, 0, 6)[1:] == ["Left out 6 boards outside your countries."]

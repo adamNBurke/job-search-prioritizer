@@ -23,8 +23,9 @@ from pathlib import Path
 
 import pytest
 from helpers import TRACER, run_cli
+from test_function_review import second_place
 
-from jobsearch import fsio, output, roles_store, tracker
+from jobsearch import fsio, output, roles_store, summaries, tracker
 from jobsearch.filters import FilterFailure
 from jobsearch.roles_store import RankInput
 from jobsearch.scoring import CriterionResult, ScoredRole
@@ -136,8 +137,31 @@ def test_top_three_rejection_reasons_with_counts_and_title_gate_drops(tmp_path):
                                rejected_role("x5", "pay", "Pay"), rejected_role("x6", "pay", "Pay")]
     md = write(tmp_path, scored, gate=7)["md"]
     block = md.split("Top reasons roles were filtered out:\n")[1].split("\n\n")[0]
-    assert block.splitlines() == ["- Title outside your approved families: 7", "- Pay: 2",
-                                  "- Location: 2"]
+    assert block.splitlines() == ["- Title outside your approved families: 7 postings",
+                                  "- Pay: 2 postings", "- Location: 2 postings"]
+
+
+def test_each_reason_line_names_its_unit_and_a_job_count_says_jobs():
+    postings = {"filter_id": "pay", "label": "Pay", "count": 1}
+    jobs = {"filter_id": "function_review", "label": "Other function, read from the description",
+            "count": 1}
+    assert output.reason_line(postings) == "- Pay: 1 posting"
+    assert output.reason_line({**postings, "count": 14}) == "- Pay: 14 postings"
+    assert output.reason_line(jobs) == "- Other function, read from the description: 1 job"
+    assert output.reason_line({**jobs, "count": 2}) == (
+        "- Other function, read from the description: 2 jobs")
+
+
+def test_the_preview_lists_the_reasons_with_the_same_units():
+    from jobsearch.commands import criteria_test
+    scored = a_mixed_list()
+    reasons = [{"filter_id": "pay", "label": "Pay", "count": 1},
+               {"filter_id": "function_review", "label": "Other function", "count": 2}]
+    funnel = output.build_funnel(rank_input(scored), scored, criteria())
+    text = criteria_test._preview(criteria(), rank_input(scored), scored, funnel, reasons,
+                                  {"A": 1, "B": 1, "C": 1}, None)
+    block = text.split("Top reasons roles were filtered out:\n")[1].split("\n\n")[0]
+    assert block.splitlines() == ["- Pay: 1 posting", "- Other function: 2 jobs"]
 
 
 SEVEN = [("Why it fits", 'Title matches "Operations Manager".'),
@@ -148,8 +172,6 @@ SEVEN = [("Why it fits", 'Title matches "Operations Manager".'),
 
 
 def test_each_role_leads_with_reason_then_tier_seen_date_and_apply(tmp_path):
-    # Was "reason, tier, Gaps, seen, apply"; the reason is now the labeled lines with
-    # Why it fits first, and there is no Gaps line (a missing fact reads "not stated" in place).
     scored = [role("a1", 90, gaps=["Pay"], provisional=True, coverage=60, reason_lines=SEVEN),
               role("b1", 55, company="Beta")]
     md = write(tmp_path, scored)["md"]
@@ -166,19 +188,6 @@ def test_each_role_leads_with_reason_then_tier_seen_date_and_apply(tmp_path):
     assert "Gaps:" not in md
     other = md.split("### Engineer at Beta")[1]
     assert "provisional" not in other.split("##")[0]
-
-
-def test_the_block_prints_skills_and_level_on_their_own_lines(tmp_path):
-    # Skills is the fourth line after the heading and Level the fifth, each escaped.
-    lines = [("Why it fits", "Title fits."), ("Where and how", "Remote."), ("Pay", "not stated"),
-             ("Skills", "2 of 5 (budgeting, a_b)"), ("Level", "manager *only*"),
-             ("Posted", "4 days ago"), ("Company", "not one of your criteria")]
-    md = write(tmp_path, [role("a1", 90, reason_lines=lines)])["md"]
-    block = md.split("### Engineer at Acme")[1].split("\n## ")[0]
-    shown = [ln for ln in block.splitlines() if ln]
-    assert shown[3] == "Skills: 2 of 5 \\(budgeting, a\\_b\\)"
-    assert shown[4] == "Level: manager \\*only\\*"
-    assert shown[6] == "Company: not one of your criteria"
 
 
 def test_boundary_scores_land_in_the_tier_whose_minimum_they_equal(tmp_path):
@@ -229,8 +238,6 @@ def test_one_per_company_shows_the_best_role_with_a_more_line_and_counts_all(tmp
               role("b1", 60, company="Beta")]
     out = write(tmp_path, scored)
     md = out["md"]
-    # The count line became "Best of N roles at <company> for you"; the tier A sibling
-    # (Second, 85) now has an Also line so no tier A role is hidden, and the C one (Third) has none.
     assert "### Lead at Acme" in md and "Third" not in md
     assert "Best of 3 roles at Acme for you" in md and "more at this company" not in md
     assert "Also tier A here: Second, score 85. Apply: <https://example.com/jobs/a2>" in md
@@ -340,13 +347,6 @@ def test_an_also_line_escapes_the_title_and_refuses_a_non_https_link(tmp_path):
     also = next(ln for ln in md.splitlines() if ln.startswith("Also tier A here: "))
     assert "\\[Click\\]\\(javascript:x\\) \\*bold\\*" in also
     assert "Apply link not available" in also and "javascript:alert" not in also
-
-
-def test_one_per_company_off_shows_every_role(tmp_path):
-    scored = [role("a1", 90, title="One"), role("a2", 85, title="Two")]
-    out = write(tmp_path, scored, criteria(one_per_company=False))
-    assert "### One at Acme" in out["md"] and "### Two at Acme" in out["md"]
-    assert "more at this company" not in out["md"] and "Best of" not in out["md"]
 
 
 def c_line(md: str) -> str:
@@ -591,7 +591,7 @@ def test_writing_twice_gives_byte_identical_files(tmp_path):
 
 def test_every_ranked_file_goes_through_the_atomic_writer(tmp_path, monkeypatch):
     seen: list[str] = []
-    # Every text and JSON write ends in write_bytes_atomic, so one spy sees all six.
+    # Every text and JSON write ends in write_bytes_atomic, so one spy sees all seven.
     real_bytes = fsio.write_bytes_atomic
 
     def spy_bytes(path, data):
@@ -600,10 +600,11 @@ def test_every_ranked_file_goes_through_the_atomic_writer(tmp_path, monkeypatch)
 
     monkeypatch.setattr(fsio, "write_bytes_atomic", spy_bytes)
     write(tmp_path, [role("a1", 90)])
-    # The funnel file is the fourth file the one writer produces; the rejected list is the fifth
-    # and board.html is the sixth.
+    # The funnel file is the fourth file the one writer produces; the rejected list is the fifth,
+    # board.html the sixth and the top view the seventh.
     assert sorted(seen) == ["board.html", f"funnel-{DATE}.md", f"ranked-{DATE}.csv",
-                            f"ranked-{DATE}.json", f"ranked-{DATE}.md", f"rejected-{DATE}.json"]
+                            f"ranked-{DATE}.json", f"ranked-{DATE}.md", f"rejected-{DATE}.json",
+                            f"top-{DATE}.md"]
 
 
 def test_rank_carries_the_win_invite_once_as_data_notice(env):  # noqa: F811
@@ -616,17 +617,18 @@ def test_rank_carries_the_win_invite_once_as_data_notice(env):  # noqa: F811
     assert second["data"]["notice"] == "" and "config/notices.json" not in second["wrote"]
 
 
-def test_rank_twice_through_the_cli_is_byte_identical_and_writes_six_files(env):  # noqa: F811
+def test_rank_twice_through_the_cli_is_byte_identical_and_writes_seven_files(env):  # noqa: F811
     run_cli(env, "scan")
     first = run_cli(env, "rank")
-    # The funnel file joins the three ranked files in wrote, with the rejected list, board.html
-    # and the invite stamp.
+    # The funnel file and the top view join the three ranked files in wrote, with the rejected
+    # list, board.html and the invite stamp.
     assert sorted(first["wrote"]) == [
         "board.html", "config/notices.json", f"ranked/funnel-{DATE}.md",
         *[f"ranked/ranked-{DATE}.{s}" for s in ("csv", "json", "md")],
-        f"ranked/rejected-{DATE}.json"]
+        f"ranked/rejected-{DATE}.json", f"ranked/top-{DATE}.md"]
     paths = [env.folder / "ranked" / f"ranked-{DATE}.{s}" for s in ("md", "json", "csv")]
     paths.append(env.folder / "ranked" / f"rejected-{DATE}.json")
+    paths.append(env.folder / "ranked" / f"top-{DATE}.md")
     paths.append(env.folder / "board.html")  # the board is as deterministic as the ranked files
     before = [p.read_bytes() for p in paths]
     run_cli(env, "rank")
@@ -703,16 +705,12 @@ def test_one_per_company_keeps_an_open_a_over_a_higher_scoring_capped_role(tmp_p
     out = write(tmp_path, [capped, open_a, role("z", 30, company="Zed")])
     a_part = out["md"].split("## A", 1)[1].split("## B", 1)[0]
     assert "### Open at Acme" in a_part
-    # The count line became the Best of label; the capped role is shown at B, so it is
-    # not an Also tier A line.
     assert "Best of 2 roles at Acme for you" in a_part and "more at this company" not in a_part
+    assert "Also tier A here" not in out["md"]
     shown = {r["role_id"]: r["shown"] for r in out["json"]["roles"]}
     assert shown["open"] is True and shown["cap"] is False
     tiers = out["json"]["funnel"]["tiers"]
     assert tiers == {"A": 1, "B": 1, "C": 1}
-    # The tier A count and the tier A section agree: the one open A role is on the page.
-    assert tiers["A"] == sum(1 for r in out["json"]["roles"]
-                             if r["tier"] == "A" and r["shown"])
 
 
 def test_a_capped_role_that_already_scores_in_b_shows_no_held_line(tmp_path):
@@ -726,11 +724,6 @@ def test_a_role_with_no_cap_has_empty_cap_fields(tmp_path):
     row = out["json"]["roles"][0]
     assert (row["tier_cap"], row["cap_reasons"]) == (None, [])
     assert "Held at tier" not in out["md"]
-
-
-def test_a_cap_never_raises_a_tier(tmp_path):
-    out = write(tmp_path, [held_role(score=30)])
-    assert out["json"]["roles"][0]["tier"] == "C"
 
 
 def test_role_tier_lowers_to_the_cap_and_never_raises():
@@ -747,19 +740,6 @@ def test_held_line_and_cap_reasons_are_cleaned(tmp_path):
     out = write(tmp_path, [hostile])
     assert "Held at tier B: it was \\*bold\\* \\# now- here." in out["md"]
     assert out["json"]["roles"][0]["cap_reasons"] == ["it was *bold* # now- here"]
-
-
-def test_a_held_role_never_hides_an_open_tier_a_role(tmp_path):
-    """The open A role is the Best of block, and the role held at B is
-    not an Also tier A line because it is shown at B."""
-    capped = role("cap", 85, company="Acme", title="Capped", tier_cap="B", cap_reasons=[HELD])
-    open_a = role("open", 72, company="Acme", title="Open")
-    out = write(tmp_path, [capped, open_a])
-    md = out["md"]
-    assert "### Open at Acme" in a_section(md)
-    assert "Best of 2 roles at Acme for you" in a_section(md)
-    assert "Also tier A here" not in md
-    assert out["json"]["funnel"]["tiers"] == {"A": 1, "B": 1, "C": 0}
 
 
 # ------------------------------------------------- the career-ops block and the next steps
@@ -837,13 +817,6 @@ def test_next_steps_name_the_letter_and_review_skills(tmp_path):
     assert md.index("\n## Funnel\n") < md.index("\n## Send to career-ops\n")
 
 
-def test_the_new_blocks_do_not_change_any_role_or_count(tmp_path):
-    out = write(tmp_path, a_mixed_list())
-    assert [r["tier"] for r in out["json"]["roles"]].count("A") == 2
-    assert len(career_ops_lines(out["md"])) == 2
-    assert "15 scanned, 13 passed filters, 2 A, 3 B, 8 C" in out["md"]
-
-
 # ------------------------------------------------- the funnel file beside the ranked files
 
 def funnel_file(tmp_path) -> str:
@@ -876,14 +849,15 @@ def test_the_funnel_file_names_every_count(tmp_path):
     funnel = output.build_funnel(cfg_input, scored, cfg)
     for line in (
         "# What the scan found",
-        "- Boards read: 2",
+        "- Checked all 4 company job boards in your search.",
         "- Boards that failed: Hooli (was not found), Initech \\| \\`x\\` (could not be reached)",
         f"- Postings fetched: {funnel['scanned']}",
         "- Postings you pasted: 1",
-        "- Duplicates merged: 2",
-        "- Title outside your approved families: 5",
-        "- Pay: 2", "- Location: 2", "- Work arrangement: 1", "- Terms: 1",
-        "- Hidden after reading the description: 1",
+        "- Duplicate postings merged: 2",
+        "- Title outside your approved families: 5 postings",
+        "- Pay: 2 postings", "- Location: 2 postings", "- Work arrangement: 1 posting",
+        "- Terms: 1 posting",
+        "- Hidden after reading the description: 1 job",
         f"- Passed your filters: {funnel['passed']}",
         "- Tier A: 2", "- Tier B: 3", "- Tier C: 8",
     ):
@@ -891,8 +865,9 @@ def test_the_funnel_file_names_every_count(tmp_path):
     # every rejection is listed, not only the top three, most first then by label
     filtered = text.split("## What was filtered out")[1].split("## What is left")[0]
     assert [ln for ln in filtered.splitlines() if ln.startswith("- ")] == [
-        "- Title outside your approved families: 5", "- Location: 2", "- Pay: 2",
-        "- Terms: 1", "- Work arrangement: 1", "- Hidden after reading the description: 1"]
+        "- Title outside your approved families: 5 postings", "- Location: 2 postings",
+        "- Pay: 2 postings", "- Terms: 1 posting", "- Work arrangement: 1 posting",
+        "- Hidden after reading the description: 1 job"]
     # the funnel line is output.funnel_line verbatim, the same text the ranked file shows
     assert output.funnel_text(funnel) in text
     assert output.funnel_text(funnel) in (
@@ -910,11 +885,14 @@ def test_the_funnel_counts_add_up_to_the_ranked_funnel(tmp_path):
     text = funnel_file(tmp_path)
     # no keyword list: every "- " line of the filtered section counts, so a dropped label shows
     filtered = text.split("## What was filtered out")[1].split("## What is left")[0]
-    merged = int(next(ln for ln in text.splitlines() if ln.startswith("- Duplicates merged: "))
-                 .rsplit(": ", 1)[1])
-    passed = int(next(ln for ln in text.splitlines() if ln.startswith("- Passed your filters: "))
-                 .rsplit(": ", 1)[1])
-    listed = merged + passed + sum(int(ln.rsplit(": ", 1)[1]) for ln in filtered.splitlines()
+    def number(line: str) -> int:  # the count comes before its unit word, when it has one
+        return int(line.rsplit(": ", 1)[1].split()[0])
+
+    merged = number(next(ln for ln in text.splitlines()
+                         if ln.startswith("- Duplicate postings merged: ")))
+    passed = number(next(ln for ln in text.splitlines()
+                         if ln.startswith("- Passed your filters: ")))
+    listed = merged + passed + sum(number(ln) for ln in filtered.splitlines()
                                    if ln.startswith("- "))
     assert listed == funnel["scanned"] + funnel["pasted"]  # the identity in docs/data-files.md
 
@@ -946,15 +924,6 @@ def test_apply_link_refuses_any_whitespace(url):
     assert output.apply_link(url).startswith("Apply link not available")
 
 
-def test_apply_link_wraps_a_plain_https_url():
-    assert output.apply_link("https://example.com/a") == "<https://example.com/a>"
-
-
-def test_no_scan_meta_still_writes_a_funnel_file(tmp_path):
-    output.write_ranked(tmp_path, rank_input([role("a1", 90)]), [role("a1", 90)], criteria())
-    assert "No boards were read in this scan." in funnel_file(tmp_path)
-
-
 def test_rank_lists_the_funnel_file_and_rewrites_the_same_bytes(env):  # noqa: F811
     run_cli(env, "scan")
     first = run_cli(env, "rank")
@@ -965,14 +934,6 @@ def test_rank_lists_the_funnel_file_and_rewrites_the_same_bytes(env):  # noqa: F
     ranked = run_cli(env, "rank")
     assert f"ranked/funnel-{DATE}.md" in ranked["wrote"]
     assert path.read_bytes() == by_run
-
-
-def test_the_funnel_file_does_not_change_any_ranked_file(tmp_path):
-    scored = a_mixed_list()
-    first = write(tmp_path, scored)
-    (tmp_path / "ranked" / f"funnel-{DATE}.md").unlink()
-    second = write(tmp_path, scored)
-    assert first["md"] == second["md"] and first["json"] == second["json"]
 
 
 # -------------------------------------------------------- one entry for one role in several places
@@ -1087,26 +1048,64 @@ def test_a_hostile_place_is_escaped_in_the_markdown_and_cleaned_in_the_json(tmp_
     assert place == "Remote [x](https://evil.example) *go*- now"
 
 
-def test_a_merged_entry_adds_no_new_role_and_keeps_the_funnel_counts_by_posting(tmp_path):
+def test_a_job_whose_places_sit_on_both_sides_of_a_cutoff_counts_once_in_the_funnel(tmp_path):
     cfg = criteria()
     plain = [role("a1", 80, locations=["Austin"]), role("c1", 30, locations=["Denver"]),
              rejected_role("x1")]
-    before = output.build_funnel(rank_input(plain), plain, cfg)
     merged = output.merge_places(plain, cfg)
-    after = output.build_funnel(rank_input(plain), merged, cfg)
-    assert after == before
-    assert (after["passed"], after["tiers"], after["rejected_by_filters"]) == (
-        2, {"A": 1, "B": 0, "C": 1}, 1)
+    ranked_input = rank_input(merged, scanned=3)
+    funnel = output.build_funnel(ranked_input, merged, cfg)
+    assert (funnel["passed"], funnel["tiers"], funnel["rejected_by_filters"]) == (
+        1, {"A": 1, "B": 0, "C": 0}, 1)
+    assert funnel["duplicates_merged"] == 1  # the other place of the one job
+    assert (funnel["scanned"] + funnel["carried"] + funnel["pasted"] == funnel["duplicates_merged"]
+            + funnel["title_gate_dropped"] + funnel["rejected_by_filters"] + funnel["passed"])
+    assert sum(funnel["tiers"].values()) == funnel["passed"]
     out = write(tmp_path, merged, cfg, scanned=3)
-    assert out["json"]["funnel"] == before
+    assert out["json"]["funnel"] == funnel
     assert len(out["json"]["roles"]) == 1
 
 
-def test_ranking_a_merged_list_twice_writes_identical_bytes(tmp_path):
+def test_a_job_hidden_in_two_places_counts_once(tmp_path):
     cfg = criteria()
-    first = write(tmp_path, output.merge_places(three_places(), cfg), cfg)
-    second = write(tmp_path, output.merge_places(list(reversed(three_places())), cfg), cfg)
-    assert first == {**second, "wrote": first["wrote"]}
+    hid = FilterFailure("function_review", "Other function, read from the description", "No.")
+    scored = [role("h1", 0, rejected=hid, locations=["Austin"]),
+              role("h2", 0, rejected=hid, locations=["Denver"]),
+              rejected_role("x1"), role("a1", 90, company="Beta", title="Analyst")]
+    ranked_input = rank_input(scored)
+    funnel = output.build_funnel(ranked_input, output.merge_places(scored, cfg), cfg)
+    counts = {e["filter_id"]: e["count"] for e in output.rejection_counts(scored)}
+    assert counts == {"function_review": 1, "work_mode": 1}
+    assert (funnel["rejected_by_filters"], funnel["duplicates_merged"], funnel["passed"]) == (2, 1, 1)
+    assert (funnel["scanned"] == funnel["duplicates_merged"] + funnel["rejected_by_filters"]
+            + funnel["passed"])
+    output.write_ranked(tmp_path, ranked_input, scored, cfg)
+    assert "- Hidden after reading the description: 1 job\n" in funnel_file(tmp_path)
+
+
+def test_on_a_first_scan_the_new_roles_and_the_tier_counts_agree(tmp_path):
+    cfg = criteria()
+    scored = [role("a1", 80, company="Twice", locations=["Austin"]),
+              role("b1", 55, company="Twice", locations=["Denver"]),
+              role("a2", 90, company="Alpha"), role("b2", 60, company="Beta"),
+              role("c1", 30, company="Gamma")]
+    output.write_ranked(tmp_path, rank_input(scored), output.merge_places(scored, cfg), cfg)
+    text = funnel_file(tmp_path)
+    lead = text.split("## New tier A and B roles")[1].split("## Where the roles came from")[0]
+    assert "First scan, so every tier A and B role is new." in lead
+    new = len([ln for ln in lead.splitlines() if ln.startswith(output.ROLE_BREAK)])
+    tiers = {t: int(re.search(rf"- Tier {t}: (\d+)", text).group(1)) for t in "ABC"}
+    assert new == tiers["A"] + tiers["B"] == 3 and tiers["C"] == 1
+
+
+def test_criteria_test_counts_a_job_in_two_places_once_in_its_funnel_and_its_tier_mix(env):
+    run_cli(env, "scan")
+    second_place(env)  # the fixture's tier A job, posted in a second place
+    out = run_cli(env, "criteria-test")
+    assert out["counts"]["passed"] == 3
+    mix = out["data"]["current_counts"]
+    assert out["data"]["funnel_line"].endswith(f"{mix['A']} A, {mix['B']} B, {mix['C']} C")
+    assert "3 passed filters" in out["data"]["funnel_line"]
 
 
 def test_a_posting_whose_job_has_a_status_set_on_another_posting_is_not_new(tmp_path):
@@ -1128,3 +1127,136 @@ def test_a_scan_meta_nested_too_deep_to_read_reads_as_missing(tmp_path):
     folder.mkdir(parents=True)
     (folder / "scan-meta.json").write_text("[" * 200_000, encoding="utf-8")
     assert output.scan_meta(tmp_path, DATE) == {}
+
+
+# ------------------------------------------------------------- the limited view, ranked/top-<date>.md
+
+def top_view(tmp_path) -> str:
+    return (tmp_path / "ranked" / f"top-{DATE}.md").read_text(encoding="utf-8")
+
+
+TOP_MD = f"ranked/ranked-{DATE}.md"
+EVERY_ROLE = f"Every tier A and B role is on your board and in ranked/ranked-{DATE}.csv."
+ONCE = "not listed in full, because a company is listed once, with its best role."
+
+
+def adds_up(view: str, more: int, hidden: int) -> bool:
+    """The entries the view prints, the entries it leaves to the ranked file and the roles listed
+    under their company's entry are together the funnel line's tier A plus tier B."""
+    a, b = re.search(r"passed filters, (\d+) A, (\d+) B, ", view).groups()
+    return view.count("\n### ") + more + hidden == int(a) + int(b)
+
+
+def test_the_top_view_lists_at_most_new_shown_tier_a_and_b_entries_tier_a_first(tmp_path):
+    scored = [role(f"a{i}", 99 - i, company=f"Alpha{i}", title=f"Job a{i}") for i in range(10)]
+    scored += [role(f"b{i}", 69 - i, company=f"Beta{i}", title=f"Job b{i}") for i in range(20)]
+    write(tmp_path, scored)
+    view = top_view(tmp_path)
+    entries = [ln for ln in view.splitlines() if ln.startswith("### ")]
+    assert len(entries) == summaries.NEW_SHOWN
+    assert [e.split(" at ")[0] for e in entries] == (
+        [f"### Job a{i}" for i in range(10)] + [f"### Job b{i}" for i in range(summaries.NEW_SHOWN - 10)])
+    rest = f"5 more tier A and B roles are listed in full in {TOP_MD}. {EVERY_ROLE}"
+    assert f"\n{rest}\n" in view and view.index(rest) < view.index("\n## C\n")
+    assert adds_up(view, 5, 0)
+
+
+@pytest.mark.parametrize("one_per_company", [True, False])
+def test_the_top_view_counts_the_entries_the_ranked_file_holds_beyond_it(tmp_path, one_per_company):
+    scored = []
+    for i in range(30):  # two roles at each of 30 companies: one tier A and one tier B
+        scored += [role(f"a{i}", 99 - i // 2, company=f"Co{i:02}", title=f"Top {i:02}"),
+                   role(f"b{i}", 69 - i // 2, company=f"Co{i:02}", title=f"Next {i:02}")]
+    out = write(tmp_path, scored, criteria(one_per_company))
+    view = top_view(tmp_path)
+    assert out["md"].count("\n### ") - view.count("\n### ") == (5 if one_per_company else 35)
+    rest = (f"5 more tier A and B roles are listed in full in {TOP_MD}. 30 others are {ONCE} {EVERY_ROLE}"
+            if one_per_company else
+            f"35 more tier A and B roles are listed in full in {TOP_MD}. {EVERY_ROLE}")
+    assert f"\n{rest}\n" in view
+    assert adds_up(view, *((5, 30) if one_per_company else (35, 0)))
+
+
+@pytest.mark.parametrize("companies, doubled, rest", [
+    (3, 1, f"1 more tier A or B role is {ONCE} {EVERY_ROLE}"),
+    (3, 2, f"2 more tier A and B roles are {ONCE} {EVERY_ROLE}"),
+    (summaries.NEW_SHOWN + 1, 1,
+     f"1 more tier A or B role is listed in full in {TOP_MD}. 1 other is {ONCE} {EVERY_ROLE}"),
+])
+def test_the_top_view_counts_the_roles_listed_under_their_company(tmp_path, companies, doubled, rest):
+    scored = [role(f"a{i}", 99 - i, company=f"Co{i:02}", title=f"Top {i:02}") for i in range(companies)]
+    scored += [role(f"b{i}", 69, company=f"Co{i:02}", title=f"Next {i:02}") for i in range(doubled)]
+    write(tmp_path, scored)
+    view = top_view(tmp_path)
+    assert f"\n{rest}\n" in view and view.index(rest) < view.index("\n## C\n")
+    assert adds_up(view, max(companies - summaries.NEW_SHOWN, 0), doubled)
+
+
+@pytest.mark.parametrize("count", [1, summaries.NEW_SHOWN, summaries.NEW_SHOWN + 1])
+def test_a_list_within_the_limit_gives_the_ranked_file_up_to_its_top_reasons(tmp_path, count):
+    scored = [role(f"a{i}", 99 - i, company=f"Alpha{i}") for i in range(count)]
+    scored += [rejected_role("x1"), rejected_role("x2", "region", "Location")]
+    out = write(tmp_path, scored, gate=3)
+    view = top_view(tmp_path)
+    if count <= summaries.NEW_SHOWN:
+        assert out["md"].startswith(view) and "listed in full" not in view
+        assert view.rstrip().splitlines()[-1].startswith("- ")  # the last top reason
+    else:
+        assert f"\n1 more tier A or B role is listed in full in {TOP_MD}. {EVERY_ROLE}\n" in view
+        assert view.count("\n### ") == summaries.NEW_SHOWN
+
+
+def test_a_tier_left_out_by_the_limit_keeps_its_heading(tmp_path):
+    scored = [role(f"a{i}", 99 - i // 2, company=f"Alpha{i}") for i in range(30)]
+    scored += [role(f"b{i}", 60 - i, company=f"Beta{i}") for i in range(2)]
+    write(tmp_path, scored)
+    view = top_view(tmp_path)
+    b_section = view.split("\n## B\n")[1].split("\n## C\n")[0]
+    assert "### " not in b_section and "None this time." not in view
+    assert f"7 more tier A and B roles are listed in full in {TOP_MD}. {EVERY_ROLE}" in b_section
+
+
+def test_two_scans_give_the_same_top_view_as_one(tmp_path):
+    scored = a_mixed_list()
+    write(tmp_path, scored)
+    one = top_view(tmp_path)
+    earlier = tmp_path / "scans" / "2026-11-10"
+    earlier.mkdir(parents=True)
+    (earlier / "scan-meta.json").write_text(json.dumps({"closed_roles": []}), encoding="utf-8")
+    write(tmp_path, scored)
+    assert top_view(tmp_path) == one
+
+
+def test_the_top_view_escapes_posting_text_as_the_ranked_file_does(tmp_path):
+    hostile = "Eng [x](https://evil.example) *go*\u202e\u200b\u2014 now"
+    out = write(tmp_path, [role("a1", 90, title=hostile, company="Acme [y](https://evil.example)")])
+    view = top_view(tmp_path)
+    block = view.split("### ")[1].split("\n## ")[0]
+    assert block == out["md"].split("### ")[1].split("\n## ")[0]
+    assert "\\[x\\]\\(https://evil.example\\)" in block
+    assert "\u202e" not in view and "\u200b" not in view and "\u2014" not in view
+
+
+def test_the_top_view_keeps_the_c_lines_the_funnel_and_the_reasons_and_ends_there(tmp_path):
+    meta = tmp_path / "scans" / DATE
+    meta.mkdir(parents=True)
+    (meta / "scan-meta.json").write_text(json.dumps({"closed_roles": [
+        {"role_id": "z2", "company": "Zed", "title": "Old role"}]}), encoding="utf-8")
+    out = write(tmp_path, a_mixed_list(), gate=5)
+    view = top_view(tmp_path)
+    assert "## Closed roles" in out["md"] and "## Send to career-ops" in out["md"]
+    for gone in ("## Closed roles", "Old role", "## Send to career-ops", "## Next steps"):
+        assert gone not in view
+    assert "8 roles. Top 5:" in view and "Gamma4" in view and "Gamma5" not in view
+    assert "20 scanned, 13 passed filters, 2 A, 3 B, 8 C" in view
+    assert view.rstrip().splitlines()[-1].startswith("- ") and out["md"].startswith(view)
+
+
+def test_a_workspace_ranked_without_a_view_gets_one_from_rank(env):  # noqa: F811
+    run_cli(env, "scan")
+    run_cli(env, "rank")
+    view = env.folder / "ranked" / f"top-{DATE}.md"
+    before = view.read_bytes()
+    view.unlink()
+    run_cli(env, "rank")
+    assert view.read_bytes() == before

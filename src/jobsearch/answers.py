@@ -26,14 +26,13 @@ target_titles list.
 from __future__ import annotations
 
 import datetime
-import math
 import re
 from pathlib import Path
 
 from jobsearch import fsio, paths
 from jobsearch.directory import INDUSTRIES, SIZES, STAGES
 from jobsearch.errors import UserError
-from jobsearch.criteria import join_or
+from jobsearch.criteria import _CURRENCY, _is_int, _is_number, join_or
 from jobsearch.families import LEVELS, TERM_MAX, normalize_title
 from jobsearch.locations import user_place
 
@@ -57,7 +56,6 @@ KEYS = (
 OPTIONAL_KEYS = ("first_choice_title",)
 
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_CURRENCY = re.compile(r"[A-Z]{3}")
 _REGION = re.compile(r"[A-Z]{2}|EU")
 
 
@@ -84,15 +82,6 @@ def load_answers(folder: Path) -> dict:
     if not isinstance(data, dict):
         raise UserError("profile/answers.json must be a JSON object.")
     return data
-
-
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_number(value: object) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and (isinstance(value, int) or math.isfinite(value)))
 
 
 def _text_items(data: dict, key: str, errors: list[str]) -> list:

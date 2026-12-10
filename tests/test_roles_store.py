@@ -92,3 +92,68 @@ def test_a_stored_line_nested_too_deep_to_read_is_a_damaged_line_that_names_its_
     path.write_text(json.dumps({"role_id": "x"}) + "\n" + "[" * 200_000 + "\n", encoding="utf-8")
     with pytest.raises(UserError, match=r"damaged line \(2\)"):
         roles_store.load_roles(tmp_path)
+
+
+def test_a_scan_summary_without_a_carried_total_loads_with_zero(tmp_path: Path) -> None:
+    scan_dir = tmp_path / "scans" / "2026-11-17"
+    scan_dir.mkdir(parents=True)
+    totals = {"fetched": 0, "title_gate_dropped": 0, "duplicates_merged": 0, "kept": 0}
+    (scan_dir / "scan-meta.json").write_text(json.dumps(
+        {"scan_date": "2026-11-17", "boards": [], "totals": totals}), encoding="utf-8")
+    assert roles_store.load_rankable(tmp_path).carried_total == 0
+
+
+TOTALS = {"fetched": 0, "title_gate_dropped": 0, "duplicates_merged": 0, "kept": 0}
+
+
+@pytest.mark.parametrize("extra, expected", [
+    ({}, None), ({"seen_today": None}, None), ({"seen_today": ["a", "b"]}, frozenset({"a", "b"})),
+    ({"seen_today": []}, frozenset()), ({"seen_today": ["a", 1, None, ["b"]]}, frozenset({"a"})),
+    ({"seen_today": "a"}, None), ({"seen_today": {"a": 1}}, None), ({"seen_today": 1}, None),
+    ({"seen_today": True}, None)])
+def test_seen_today_reads_only_a_list_and_only_its_strings(tmp_path: Path, extra, expected) -> None:
+    scan_dir = tmp_path / "scans" / "2026-11-17"
+    scan_dir.mkdir(parents=True)
+    (scan_dir / "scan-meta.json").write_text(json.dumps(
+        {"scan_date": "2026-11-17", "boards": [], "totals": TOTALS, **extra}), encoding="utf-8")
+    assert roles_store.load_rankable(tmp_path).seen_today == expected
+
+
+def _scan_with_one_posting(folder: Path) -> None:
+    scan_dir = folder / "scans" / "2026-11-17"
+    scan_dir.mkdir(parents=True)
+    totals = {"fetched": 1, "title_gate_dropped": 0, "duplicates_merged": 0, "kept": 1}
+    (scan_dir / "scan-meta.json").write_text(json.dumps(
+        {"scan_date": "2026-11-17", "boards": [], "totals": totals}), encoding="utf-8")
+    (scan_dir / "postings.jsonl").write_text(
+        json.dumps(_posting("Fix robots.").to_dict()) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("verdict, reason, hidden", [("reject", "Other function.", True),
+                                                      ("keep", "Plain fit.", False)])
+def test_a_result_on_a_role_now_closed_reaches_an_open_posting_of_the_same_job(
+        tmp_path: Path, verdict: str, reason: str, hidden: bool) -> None:
+    _scan_with_one_posting(tmp_path)
+    closed = _record("Field Technician")
+    closed.role_id, closed.status, closed.closed_on = "greenhouse:acme-robotics:55", "closed", "2026-11-10"
+    roles_store.save_roles(tmp_path, {closed.role_id: closed})
+    (tmp_path / "roles" / "function-verdicts.json").write_text(json.dumps({
+        "schema_version": 1,
+        "verdicts": [{"role_id": closed.role_id, "verdict": verdict, "reason": reason}]}),
+        encoding="utf-8")
+    rank_input = roles_store.load_rankable(tmp_path)
+    (fact,) = rank_input.facts
+    assert fact.function_verdict == (reason if hidden else None)
+    assert rank_input.read == {"greenhouse:acme-robotics:101"}
+
+
+def test_a_pay_figure_too_large_for_a_number_is_a_record_this_version_cannot_read(tmp_path: Path) -> None:
+    paste.save_pasted(tmp_path, _posting("Run the plan."), "2026-11-17")
+    path = roles_store.pasted_path(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    huge = text.replace('"comp_max":null', '"comp_max":1' + "0" * 400).replace(
+        '"comp_max": null', '"comp_max": 1' + "0" * 400)
+    assert huge != text
+    path.write_text(huge, encoding="utf-8")
+    with pytest.raises(UserError, match="has a record this version cannot read"):
+        roles_store.load_pasted(tmp_path)

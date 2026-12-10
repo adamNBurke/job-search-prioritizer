@@ -42,6 +42,7 @@ update to docs/data-files.md.
 from __future__ import annotations
 
 import copy
+import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from jobsearch.answers import CRITERION_IDS, AnswersError, validate_answers
@@ -157,16 +158,6 @@ def _sorted_unique(items: list[str]) -> list[str]:
 
 def _whole(value: Decimal) -> int:
     return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
-
-
-def _slug(text: str) -> str:
-    out: list[str] = []
-    for char in text.lower():
-        if char.isalnum():
-            out.append(char)
-        elif out and out[-1] != "-":
-            out.append("-")
-    return "".join(out).strip("-")
 
 
 def annual_floor(pay_floor: dict) -> int:
@@ -304,7 +295,7 @@ def _stated_families(answers: dict) -> list[dict]:
     by_slug: dict[str, dict] = {}
     for title in sorted(answers["target_titles"], key=lambda t: (normalize_title(t), t)):
         normalized = normalize_title(title)
-        slug = _slug(normalized)
+        slug = re.sub(r"[\W_]+", "-", normalized.lower()).strip("-")
         family = by_slug.setdefault(slug, {
             "id": f"{STATED_PREFIX}{slug}",
             "label": title.strip(),

@@ -37,7 +37,7 @@ def _parser() -> argparse.ArgumentParser:
 
     for module in _COMMANDS:
         module_parser = sub.add_parser(module.NAME, help=module.HELP)
-        module.add_arguments(module_parser)
+        getattr(module, "add_arguments", workspace.add_folder_args)(module_parser)
     return parser
 
 

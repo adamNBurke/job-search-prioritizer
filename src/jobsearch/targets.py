@@ -42,7 +42,6 @@ from jobsearch.netguard import ATS_HOSTS, Purpose, UrlRefused, board_url
 
 MAX_TARGETS = 25
 SCHEMA_VERSION = 1
-SYSTEM_ORDER = ("greenhouse", "lever", "lever_eu", "ashby")
 
 _SYSTEM_NAME = {"greenhouse": "Greenhouse", "lever": "Lever", "lever_eu": "Lever (EU)",
                 "ashby": "Ashby"}
@@ -193,7 +192,7 @@ def _judge(name: str, target: dict, board: tuple[str, str], payload: object, tod
 def _resolve_known(folder: Path, name: str, target: dict, board: tuple[str, str], today: str,
                    transport: Transport | None) -> dict:
     ats, slug = board
-    if ats not in SYSTEM_ORDER:
+    if ats not in directory.ATS_CHOICES:
         return _entry(name, "unresolved", target, board=board, reason=(
             f"That job-board system is not supported. {_EXPLICIT_HELP} Edit config/targets.json."))
     try:
@@ -216,7 +215,7 @@ def _resolve_guessing(folder: Path, name: str, target: dict, today: str,
     if not candidates:
         return _entry(name, "unresolved", target, reason=_NO_CANDIDATE)
     for slug in candidates:
-        for ats in SYSTEM_ORDER:
+        for ats in directory.ATS_CHOICES:
             probe = _probe(folder, ats, slug, transport)
             if probe.kind == "failed":
                 return _entry(name, "unresolved", target, reason=probe.reason)

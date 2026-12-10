@@ -118,10 +118,6 @@ def _hash_id(role_id: str) -> str:
     return "r-" + hashlib.sha256(role_id.encode("utf-8")).hexdigest()[:12]
 
 
-def _entry_id(role: ScoredRole) -> str:
-    return _hash_id(role.role_id)
-
-
 def _last_ranked(folder: Path, day: str, ids) -> dict | None:
     """The role as the scan of `day` ranked it (tier, score, reason lines), or None when the file or
     the role in it is missing or damaged. `day` is read from the role history, so it is checked as a
@@ -229,7 +225,7 @@ def _places(role: ScoredRole) -> str:
 def _row(role: ScoredRole, tier: str, new_ids: set[str], criteria: dict) -> str:
     """The list entry's row: the title link that opens its detail, company, tier line, label,
     Held line and three glance lines."""
-    eid = _entry_id(role)
+    eid = _hash_id(role.role_id)
     places = output.distinct_places(role)
     several = f' <span class="places-n">Posted in {len(places)} locations</span>' if places else ""
     glance = "".join(f"<div><dt>{_esc(label)}</dt><dd>{_esc(text)}{several if label == 'Where and how' else ''}</dd></div>"
@@ -278,7 +274,7 @@ def _detail(role: ScoredRole, tier: str, new_ids: set[str], is_default: bool, cr
 def _entry(role: ScoredRole, tier: str, new_ids: set[str], is_default: bool, criteria: dict,
            stand: Standing, first_seen: str | None) -> str:
     """One list entry: its row, and nested in it the detail the row's title link opens."""
-    return (f'<li class="entry" id="{_entry_id(role)}">{_row(role, tier, new_ids, criteria)}'
+    return (f'<li class="entry" id="{_hash_id(role.role_id)}">{_row(role, tier, new_ids, criteria)}'
             f"{_detail(role, tier, new_ids, is_default, criteria, stand, (), first_seen)}</li>")
 
 
@@ -458,7 +454,7 @@ def render_board(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
     """The whole board page, as text with LF line endings. Reads the folder only for the previous
     scan's date, the status file, the role history and the closed roles; writes nothing."""
     previous, new = output.new_roles(folder, rank_input, scored, criteria)
-    # A first scan marks nothing: the scan line already says every role is new.
+    # On a first scan nothing is marked: the scan line already says every role is new.
     new_ids = {r.role_id for r in new} if previous is not None else set()
     by_tier = output.tiered(output._ordered(scored), criteria)
     for tier in ("A", "B"):  # tier C stays off the page
@@ -510,10 +506,9 @@ def render_board(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
     date = _esc(rank_input.scan_date)
     if previous is None:
         scan = f"Scan of {date}. First scan, so every role is new."
-    elif new_ids:
-        scan = f"Scan of {date}. {len(new_ids)} new since the scan of {_esc(previous)}."
     else:
-        scan = f"Scan of {date}. Nothing new since the scan of {_esc(previous)}."
+        since = f"since {output.since_words(previous, rank_input.scan_date)} {_esc(previous)}."
+        scan = f"Scan of {date}. {len(new_ids)} new {since}" if new_ids else f"Scan of {date}. Nothing new {since}"
     open_b = not listed["A"] and bool(listed["B"])
     header = ('<header class="top"><div><h1>Results board</h1>'
               f'<p class="scan">{scan}</p></div><div class="tiers" role="radiogroup" aria-label="Tier">'

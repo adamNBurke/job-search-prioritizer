@@ -145,19 +145,12 @@ def test_criteria_build_writes_valid_versioned_config_and_scope(folder, capsys):
     assert config["criteria_version"] == "1.0"
     assert config["created_from"] == "intake"
     assert criteria.validate_criteria(config) == []
+    assert not [w for w in out["warnings"] if "starter boards" in w]
     scope = json.loads((folder / "config" / "scan-scope.json").read_text(encoding="utf-8"))
     assert scope == {"schema_version": 1, "criteria_version": "1.0", "industries": [],
                      "exclude_industries": [], "sizes": []}
     assert out["counts"]["criteria"] == len(config["criteria"])
     assert out["counts"]["hard_filters"] == len(config["hard_filters"])
-
-
-def test_casey_weights_follow_the_table_and_sum_to_100(folder, capsys):
-    weights = {c["id"]: c["weight"] for c in built_folder(folder, capsys, "casey-ops")["criteria"]}
-    # Casey never named a first choice, so every stated family is rung 3 and title_fit is left
-    # out: its points are shared by the other criteria.
-    assert weights == {"skills": 30, "level": 3, "pay": 30, "location": 30, "freshness": 7}
-    assert sum(weights.values()) == 100
 
 
 def test_casey_filters_use_the_documented_unknown_defaults(folder, capsys):
@@ -173,7 +166,7 @@ def test_casey_filters_use_the_documented_unknown_defaults(folder, capsys):
 
 def test_pay_bands_are_1_3_1_15_and_1_0_times_the_floor():
     config = built("casey-ops")
-    pay = next(c for c in config["criteria"] if c["id"] == "pay")
+    pay = criterion(config, "pay")
     assert pay["field"] == "comp_max"
     assert pay["params"] == {"bands": [[123500, 3], [109250, 2], [95000, 1]], "currency": "USD"}
 
@@ -210,25 +203,39 @@ def test_few_matching_starter_boards_is_said_plainly(folder, tmp_path, monkeypat
     entries = [{
         "company": f"Fictional Co {n}", "ats": "greenhouse", "slug": f"fictional-{n}",
         "industry": "software", "size": "51-200", "stage": "growth",
+        "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+        "tagged_on": "2026-11-17", "countries": [],
         "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 3,
     } for n in range(3)]
     small = tmp_path / "boards.json"
-    small.write_text(json.dumps({"schema_version": 1, "generated_on": "2026-11-17",
+    small.write_text(json.dumps({"schema_version": 2, "generated_on": "2026-11-17",
                                  "entries": entries}), encoding="utf-8")
     monkeypatch.setattr(directory, "DIRECTORY_PATH", small)
     install_persona(folder, "casey-ops")
     code, out = cli_result(capsys, "criteria-build", "--data-dir", str(folder))
     assert code == 0
     assert out["counts"]["directory_boards_matching"] == 3
-    assert ("Only 3 starter boards match your industries and company sizes. Add your own "
-            "target companies or paste postings to see more roles.") in out["warnings"]
+    assert ("Only 3 starter boards match your industries, company sizes and countries. Add your "
+            "own target companies or paste postings to see more roles.") in out["warnings"]
 
 
-def test_a_full_directory_gives_no_board_warning(folder, capsys):
-    install_persona(folder, "casey-ops")
+def test_the_starter_count_applies_the_country_gate_from_the_config_just_written(
+        folder, tmp_path, monkeypatch, capsys):
+    entries = [{
+        "company": f"Fictional Co {n}", "ats": "greenhouse", "slug": f"fictional-{n}",
+        "industry": "software", "size": "51-200", "stage": "growth",
+        "tag_basis": {"industry": "maintainer", "size": "maintainer", "stage": "maintainer"},
+        "tagged_on": "2026-11-17", "countries": ["DE"],
+        "last_verified": "2026-11-17", "identity": "company_name", "postings_at_verify": 3,
+    } for n in range(3)]
+    small = tmp_path / "boards.json"
+    small.write_text(json.dumps({"schema_version": 2, "generated_on": "2026-11-17",
+                                 "entries": entries}), encoding="utf-8")
+    monkeypatch.setattr(directory, "DIRECTORY_PATH", small)
+    install_persona(folder, "casey-ops")  # a US-only region filter
     code, out = cli_result(capsys, "criteria-build", "--data-dir", str(folder))
     assert code == 0
-    assert not [w for w in out["warnings"] if "starter boards" in w]
+    assert out["counts"]["directory_boards_matching"] == 0
 
 
 def test_cli_init_import_build_validate_all_exit_zero(tmp_path, capsys):
@@ -385,12 +392,12 @@ def test_intern_exclusion_is_dropped_for_an_entry_level_target():
     assert criteria_build.build_criteria(answers, resume, None)["title"]["exclude"] == []
 
 
-def skills_criterion(config: dict) -> dict:
-    return next(c for c in config["criteria"] if c["id"] == "skills")
+def criterion(config: dict, criterion_id: str) -> dict:
+    return next(c for c in config["criteria"] if c["id"] == criterion_id)
 
 
 def skill_weights(config: dict) -> dict:
-    return {i["term"]: i["weight"] for i in skills_criterion(config)["params"]["must_have"]}
+    return {i["term"]: i["weight"] for i in criterion(config, "skills")["params"]["must_have"]}
 
 
 def test_priority_skills_weigh_two_and_the_rest_one():
@@ -426,7 +433,7 @@ def test_casey_answered_the_priority_question_so_two_skills_weigh_two(folder, ca
 
 
 def test_skills_params_use_the_share_and_mark_only_the_chosen_skills_as_priority(folder, capsys):
-    params = skills_criterion(built_folder(folder, capsys, "casey-ops"))["params"]
+    params = criterion(built_folder(folder, capsys, "casey-ops"), "skills")["params"]
     assert params["share"] is True and params["rarity"] is True and params["nice"] == []
     assert "bands" not in params
     items = {i["term"]: i for i in params["must_have"]}
@@ -446,7 +453,7 @@ def test_four_priority_skills_stop_the_build():
 
 
 def test_the_skills_criterion_has_a_zero_hit_reason_next_to_the_default():
-    reasons = skills_criterion(built("casey-ops"))["reasons"]
+    reasons = criterion(built("casey-ops"), "skills")["reasons"]
     assert reasons["0"] == "None of your {total} key skills appear in the description."
     assert reasons["default"].startswith("{hit} of your {total} key skills")
 
@@ -652,18 +659,10 @@ def test_a_retune_keeps_the_rung_descending_then_id_family_order_titles_apply_wr
 
 # tier caps from the interview ----------------------------------------------------------
 
-def level_params(config: dict) -> dict:
-    return next(c for c in config["criteria"] if c["id"] == "level")["params"]
-
-
 def test_the_provisional_threshold_is_sixty():
     assert criteria_build.PROVISIONAL_BELOW_COVERAGE == 60
     config = built("casey-ops")
     assert config["banding"] == {"provisional_below_coverage": 60}
-
-
-def freshness_params(config: dict) -> dict:
-    return next(c for c in config["criteria"] if c["id"] == "freshness")["params"]
 
 
 # the casey persona does not care about level, the other two do
@@ -673,13 +672,13 @@ LEVEL_CAP_ON = {"casey-ops": False, "devon-analyst": True, "rowan-designer": Tru
 @pytest.mark.parametrize("name", PERSONA_NAMES)
 def test_every_persona_config_carries_the_caps_share_rarity_and_age_rules(name):
     config = built(name)
-    assert level_params(config)["cap_off_level"] is LEVEL_CAP_ON[name]
-    age = freshness_params(config)
+    assert criterion(config, "level")["params"]["cap_off_level"] is LEVEL_CAP_ON[name]
+    age = criterion(config, "freshness")["params"]
     assert (age["cap_after_days"], age["reject_after_days"]) == (60, 180)
     assert age["bands"] == [[14, 3], [45, 2], [90, 1]] and age["else"] == 0
-    params = skills_criterion(config)["params"]
+    params = criterion(config, "skills")["params"]
     assert params["share"] is True and params["rarity"] is True
-    assert skills_params(config)["cap_no_skill"] is True
+    assert criterion(config, "skills")["params"]["cap_no_skill"] is True
     assert criteria.validate_criteria(config) == []
 
 
@@ -688,13 +687,9 @@ def test_dont_care_freshness_keeps_the_age_rules():
     answers["dont_care"] = [*answers["dont_care"], "freshness"]
     assert criteria_build.importance_for("freshness", answers, True) == 1
     config = criteria_build.build_criteria(answers, resume, None)
-    params = freshness_params(config)
+    params = criterion(config, "freshness")["params"]
     assert (params["cap_after_days"], params["reject_after_days"]) == (60, 180)
     assert criteria.validate_criteria(config) == []
-
-
-def skills_params(config: dict) -> dict:
-    return next(c for c in config["criteria"] if c["id"] == "skills")["params"]
 
 
 def test_dont_care_skills_turns_the_skills_cap_off_and_keeps_importance_one():
@@ -702,7 +697,7 @@ def test_dont_care_skills_turns_the_skills_cap_off_and_keeps_importance_one():
     answers["dont_care"] = ["level", "skills"]
     assert criteria_build.importance_for("skills", answers, True) == 1
     config = criteria_build.build_criteria(answers, resume, None)
-    assert skills_params(config)["cap_no_skill"] is False
+    assert criterion(config, "skills")["params"]["cap_no_skill"] is False
     assert any(c["id"] == "skills" and c["weight"] > 0 for c in config["criteria"])
     assert criteria.validate_criteria(config) == []
 
@@ -710,7 +705,7 @@ def test_dont_care_skills_turns_the_skills_cap_off_and_keeps_importance_one():
 def test_skills_in_top_three_keep_the_skills_cap_on():
     answers, resume = load_persona("casey-ops")
     answers["dont_care"], answers["top_three"] = [], ["skills", "pay", "location"]
-    assert skills_params(criteria_build.build_criteria(answers, resume, None))["cap_no_skill"]
+    assert criterion(criteria_build.build_criteria(answers, resume, None), "skills")["params"]["cap_no_skill"]
 
 
 def test_no_skills_listed_builds_no_skills_criterion():
@@ -727,8 +722,8 @@ def test_the_skills_cap_holds_whether_or_not_a_first_choice_is_named():
     named = criteria_build.build_criteria(answers, resume, None)
     del answers["first_choice_title"]
     skipped = criteria_build.build_criteria(answers, resume, None)
-    assert skills_params(named)["cap_no_skill"] is True
-    assert skills_params(skipped)["cap_no_skill"] is True
+    assert criterion(named, "skills")["params"]["cap_no_skill"] is True
+    assert criterion(skipped, "skills")["params"]["cap_no_skill"] is True
     assert "title_fit" in [c["id"] for c in named["criteria"]]
     assert "title_fit" not in [c["id"] for c in skipped["criteria"]]
 
@@ -736,7 +731,7 @@ def test_the_skills_cap_holds_whether_or_not_a_first_choice_is_named():
 def test_a_level_in_top_three_keeps_the_cap_on():
     answers, resume = load_persona("casey-ops")
     answers["dont_care"], answers["top_three"] = [], ["level", "pay", "location"]
-    assert level_params(criteria_build.build_criteria(answers, resume, None))["cap_off_level"]
+    assert criterion(criteria_build.build_criteria(answers, resume, None), "level")["params"]["cap_off_level"]
 
 
 def test_dont_care_level_keeps_the_importance_one_weight():
@@ -744,7 +739,7 @@ def test_dont_care_level_keeps_the_importance_one_weight():
     assert criteria_build.importance_for("level", answers, True) == 1
     config = criteria_build.build_criteria(answers, resume, None)
     # Title_fit is left out (the question was skipped), so level's 1 point of 30 is weight 3.
-    assert next(c for c in config["criteria"] if c["id"] == "level")["weight"] == 3
+    assert criterion(config, "level")["weight"] == 3
 
 
 def test_answers_with_no_level_and_no_years_still_get_no_level_criterion():
@@ -786,12 +781,6 @@ def discovered(family_id: str, evidence: object = "none", **fields) -> dict:
                               "asking_for_your_skills": evidence, "share": 0.1,
                               "top_shared_skills": []}
     return family
-
-
-def test_the_rung_constants_follow_the_decision():
-    assert (criteria_build.TOP_RUNG, criteria_build.OTHER_RUNG, criteria_build.THIN_RUNG) == (
-        3, 2, 1)
-    assert criteria_build.THIN_EVIDENCE_POSTINGS == 5
 
 
 @pytest.mark.parametrize("value", ["Operations Manager", "  Senior OPERATIONS manager "])
@@ -950,7 +939,7 @@ def test_title_fit_reasons_use_the_wording_set_for_the_question(first):
     previous = copy.deepcopy(config)
     previous["title"]["families"].append(discovered("tf-d-x", 12))
     config = criteria_build.build_criteria(*casey_with(first), previous)
-    item = next(c for c in config["criteria"] if c["id"] == "title_fit")
+    item = criterion(config, "title_fit")
     assert criteria.validate_criteria(config) == []
     if first == "absent":
         assert item["reasons"]["3"] == 'Title matches "{family}".'

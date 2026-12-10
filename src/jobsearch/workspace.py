@@ -11,7 +11,8 @@ option as absent.
 Guardrails: require never creates a folder; only init does. A failure is raised as
 WorkspaceRefused carrying the failure Result, which cli.main prints, so stdout and the exit
 code are the same as for any other failed command.
-QA checklist: a new command calls add_folder_args in add_arguments and require first in run.
+QA checklist: a new command with no options of its own gets add_folder_args from the registry and
+calls require first in run.
 """
 
 from __future__ import annotations

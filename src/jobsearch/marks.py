@@ -86,6 +86,7 @@ def add_mark(folder: Path, role_id: str, verdict: str, note_path: Path | None) -
     note = _read_note(note_path, folder) if note_path is not None else None
     try:
         tier, score = str(role["tier"]), int(role["score"])
+        version = str(ranked["criteria_version"])
     except (KeyError, ValueError, TypeError, OverflowError):
         raise UserError("The latest ranked file is damaged. Run rank again.") from None
     mark = Mark(
@@ -95,7 +96,7 @@ def add_mark(folder: Path, role_id: str, verdict: str, note_path: Path | None) -
         note=note,
         tier_at_time=tier,
         score_at_time=score,
-        criteria_version=str(ranked["criteria_version"]),
+        criteria_version=version,
         ranked_file=f"{paths.LAYOUT['ranked']}/{ranked_path.name}",
     )
     target = _marks_path(folder)

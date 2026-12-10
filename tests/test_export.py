@@ -122,17 +122,6 @@ def test_export_unlisted_folder_planning_and_claude_are_absent(dev, tmp_path):
     assert (out / "src" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
 
 
-def test_allowlist_excludes_private_folders():
-    assert ".planning" not in export_public.ALLOWLIST
-    assert ".claude" not in export_public.ALLOWLIST
-    assert "scripts" in export_public.ALLOWLIST
-    assert "demo" in export_public.ALLOWLIST
-    assert "CHANGELOG.md" in export_public.ALLOWLIST
-    source = (TOOLS / "export_public.py").read_text(encoding="utf-8")
-    for needle in ("write-tree", "ls-tree", "--format=tar"):
-        assert needle in source
-
-
 def test_export_staged_but_uncommitted_file_is_present(dev, tmp_path):
     put(dev, "docs/new.md", "staged only\n")
     git(dev, "add", "--", "docs/new.md")
@@ -452,6 +441,47 @@ def test_into_clone_with_uncommitted_changes_exits_2(dev, denylist, tmp_path):
     assert git(clone, "rev-list", "--count", "HEAD").strip() == "1"
 
 
+def test_into_a_write_failure_exits_2_and_leaves_the_clone_as_it_was(dev, denylist, tmp_path, monkeypatch, capsys):
+    clone = make_clone(dev, tmp_path)
+    before = (tracked(clone), git(clone, "rev-parse", "HEAD"))
+    git(dev, "rm", "-q", "--", "src/a.py")
+    put(dev, "src/b.py", "VALUE = 2\n")
+    put(dev, "docs/guide.md", "A guide.\n")
+    git(dev, "add", "--", "src/b.py", "docs/guide.md")
+    real, calls = export_public.shutil.copy2, []
+
+    def fail_on_the_second_file(source, target):
+        calls.append(target)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(source, target)
+
+    monkeypatch.setattr(export_public.shutil, "copy2", fail_on_the_second_file)
+    code = export_public.main(["--repo", str(dev), "--into", str(clone), "--author-email", EMAIL])
+    assert code == 2
+    assert "disk full" in capsys.readouterr().err
+    assert (tracked(clone), git(clone, "rev-parse", "HEAD")) == before
+    assert git(clone, "status", "--porcelain").strip() == ""
+
+
+def test_into_a_failed_git_step_exits_2_and_leaves_the_clone_as_it_was(dev, denylist, tmp_path, monkeypatch, capsys):
+    clone = make_clone(dev, tmp_path)
+    before = (tracked(clone), git(clone, "rev-parse", "HEAD"))
+    git(dev, "rm", "-q", "--", "src/a.py")
+    put(dev, "src/b.py", "VALUE = 2\n")
+    git(dev, "add", "--", "src/b.py")
+
+    def fail_after_the_copy(*args, **kwargs):
+        raise export_public.ExportError("git add failed: index.lock exists")
+
+    monkeypatch.setattr(export_public, "_stage_all", fail_after_the_copy)
+    code = export_public.main(["--repo", str(dev), "--into", str(clone), "--author-email", EMAIL])
+    assert code == 2
+    assert "index.lock exists" in capsys.readouterr().err
+    assert (tracked(clone), git(clone, "rev-parse", "HEAD")) == before
+    assert git(clone, "status", "--porcelain").strip() == ""
+
+
 def test_into_a_folder_that_is_not_a_clone_exits_2(dev, denylist, tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -647,8 +677,9 @@ def test_staged_and_message_file_cannot_be_combined(tmp_path):
 # ---------------------------------------------------------------------------------------
 
 
-def test_export_public_is_stdlib_only_with_a_pep723_header():
-    source = (TOOLS / "export_public.py").read_text(encoding="utf-8")
+@pytest.mark.parametrize(("script", "sibling"), [("export_public.py", "leak_check"), ("leak_check.py", "export_public")])
+def test_each_tool_is_stdlib_only_with_a_pep723_header(script, sibling):
+    source = (TOOLS / script).read_text(encoding="utf-8")
     assert "# /// script" in source
     assert 'requires-python = ">=3.11.4"' in source
     assert "dependencies = []" in source
@@ -659,7 +690,7 @@ def test_export_public_is_stdlib_only_with_a_pep723_header():
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             names = [node.module]
         for name in names:
-            assert name.split(".")[0] in sys.stdlib_module_names or name == "leak_check", name
+            assert name.split(".")[0] in sys.stdlib_module_names or name == sibling, name
 
 
 def test_the_tools_import_each_other_only_inside_functions():

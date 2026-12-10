@@ -25,9 +25,11 @@ The ranked md ends with a "Send to career-ops" block (every tier A role as a pip
 a "Next steps" block naming the letter and review skills; both only
 restate the ranking. The same call writes ranked/funnel-<scan_date>.md (summaries.render_funnel,
 every funnel count in words) and board.html at the data folder's root (board.render_board, the
-same roles and lines as one static page), so rank lists the same six files. new_roles is the one rule for
-"new": a shown tier A or B role whose first_seen is on or after the scan date (every tier A and B
-role on a first scan); the funnel file's lead and rank's data.open_board both read it.
+same roles and lines as one static page), so rank lists the same seven files. write_ranked also writes ranked/top-<scan_date>.md, the same
+Markdown with tiers A and B limited to summaries.NEW_SHOWN entries, one sentence that counts the
+entries the ranked file lists beyond them, and an end after the top reasons; the start skill quotes
+it. new_roles is the one rule for "new" (its docstring gives the rule); the funnel file's lead, the
+board and rank's data.open_board all read it.
 Guardrails: posting text is attacker-controlled. clean_text strips control, hidden
 and bidirectional characters and em dashes; md_escape makes titles and companies literal
 Markdown, the Best of and Also lines included; only https apply links with no whitespace render
@@ -162,19 +164,28 @@ def funnel_line(*, scanned: int, pasted: int, passed: int, a: int, b: int, c: in
 
 
 def build_funnel(rank_input: RankInput, scored: list[ScoredRole], criteria: dict) -> dict:
-    """Every funnel count, built once so the Markdown, JSON and CSV agree (docs/data-files.md)."""
-    # Counts are postings, not entries: each member of a several-locations entry counts at its
-    # own tier, so the identities in docs/data-files.md hold with or without the merge.
-    passing = [m for s in scored if s.rejected is None for m in s.places or [s]]
+    """Every funnel count, built once so the Markdown, JSON and CSV agree (docs/data-files.md).
+
+    scored is the list output.merge_places returns, as rank_folder builds it; criteria-test merges
+    before it calls this."""
+    # From the filters on, counts are jobs: an entry merge_places made for a job posted in several
+    # places counts once, at its role_tier, and a job function_review hid counts once
+    # (rejection_counts). Their other postings join duplicates_merged, so the identities in
+    # docs/data-files.md hold.
+    passing = [s for s in scored if s.rejected is None]
     tiers = {"A": 0, "B": 0, "C": 0}
     for role in passing:
         tiers[role_tier(role, criteria)] += 1
+    rejected = sum(e["count"] for e in rejection_counts(scored))
+    other_places = sum(len(s.places) - 1 for s in passing if s.places)
+    other_hidden = sum(1 for s in scored if s.rejected is not None) - rejected
     return {
         "scanned": rank_input.fetched_total,
+        "carried": rank_input.carried_total,
         "pasted": rank_input.pasted_total,
-        "duplicates_merged": rank_input.duplicates_merged,
+        "duplicates_merged": rank_input.duplicates_merged + other_places + other_hidden,
         "title_gate_dropped": rank_input.title_gate_dropped,
-        "rejected_by_filters": sum(1 for s in scored if s.rejected is not None),
+        "rejected_by_filters": rejected,
         "passed": len(passing),
         "tiers": tiers,
     }
@@ -187,13 +198,21 @@ def funnel_text(funnel: dict) -> str:
 
 
 def rejection_counts(scored: list[ScoredRole]) -> list[dict]:
-    """Hard-filter rejections by filter, most first, then by filter id."""
+    """Hard-filter rejections by filter, most first, then by filter id. A job function_review hid
+    counts once, however many places it is posted in; every other rejection counts each posting."""
     counts: dict[str, dict] = {}
+    hidden_jobs: set[str] = set()
     for role in scored:
-        if role.rejected is not None:
-            entry = counts.setdefault(role.rejected.filter_id, {
-                "filter_id": role.rejected.filter_id, "label": role.rejected.label, "count": 0})
-            entry["count"] += 1
+        if role.rejected is None:
+            continue
+        if role.rejected.filter_id == "function_review":
+            job = dedupe.role_key(role.company, role.title)
+            if job in hidden_jobs:
+                continue
+            hidden_jobs.add(job)
+        entry = counts.setdefault(role.rejected.filter_id, {
+            "filter_id": role.rejected.filter_id, "label": role.rejected.label, "count": 0})
+        entry["count"] += 1
     return sorted(counts.values(), key=lambda e: (-e["count"], e["filter_id"]))
 
 
@@ -205,6 +224,22 @@ def top_reasons(rejections: list[dict], title_gate_dropped: int, limit: int = 3)
         entry["count"] += title_gate_dropped
         entry["label"] = _TITLE_FAMILY_LABEL
     return sorted(merged.values(), key=lambda e: (-e["count"], e["filter_id"]))[:limit]
+
+
+def postings(n: int) -> str:
+    return "1 posting" if n == 1 else f"{n} postings"
+
+
+def jobs(n: int) -> str:
+    return "1 job" if n == 1 else f"{n} jobs"
+
+
+def reason_line(reason: dict) -> str:
+    """One filtered-out reason with its unit: postings, except the reason read from the description,
+    which counts jobs (rejection_counts counts a job once however many places it is posted in)."""
+    n = reason["count"]
+    unit = jobs(n) if reason["filter_id"] == "function_review" else postings(n)
+    return f"- {md_escape(str(reason['label']))}: {unit}"
 
 
 def scan_meta(folder: Path, scan_date: str) -> dict:
@@ -303,16 +338,21 @@ def new_roles(folder: Path, rank_input: RankInput, scored: list[ScoredRole], cri
               ) -> tuple[str | None, list[ScoredRole]]:
     """(the previous scan's date or None, the new tier A then tier B roles), the one rule for "new".
 
-    On a first scan (previous is None) every tier A and B role is new. Otherwise a role is new
-    when its first_seen is on or after the scan date; both are ISO YYYY-MM-DD strings the engine
-    wrote, so plain string order is date order. A repost is never new, and neither is a role whose
-    status, read over its job and every place of the entry, is anything but none or saved, or whose
-    status was set on another posting of its job or on the role it reposts: a role the user has
-    applied to is no longer news. Each tier keeps the engine's sort. The shown tier
+    A role is new when no earlier scan has shown it. With no earlier scan (previous is None) every
+    tier A and B role is new. Otherwise a role is new when its first_seen is on or after the scan
+    date, both ISO YYYY-MM-DD strings the engine wrote, so plain string order is date order; and,
+    on a second or later scan of a date (rank_input.seen_today is a set, so previous is the scan
+    date itself), none of its places is in seen_today, the roles an earlier scan of the date found
+    and the postings pasted on it. A repost is never new, and neither is a role whose status, read
+    over its job and every place of the entry, is anything but none or saved, or whose status was
+    set on another posting of its job or on the role it reposts: a role the user has applied to is
+    no longer news. Each tier keeps the engine's sort. The shown tier
     decides, so a role a cap held at B is a B role."""
     from jobsearch import tracker  # here, not at the top: tracker imports this module
 
-    previous = roles_store.previous_scan_date(folder, rank_input.scan_date)
+    seen_today = rank_input.seen_today
+    previous = (rank_input.scan_date if seen_today is not None
+                else roles_store.previous_scan_date(folder, rank_input.scan_date))
     by_tier = tiered(_ordered(scored), criteria)
     changes, roles = tracker.read_changes(folder)[0], roles_store.load_roles(folder)
 
@@ -320,9 +360,15 @@ def new_roles(folder: Path, rank_input: RankInput, scored: list[ScoredRole], cri
         ids = [p.role_id for p in role.places] or [role.role_id]
         stand = tracker.standing(changes, roles, ids)
         return (role.repost_of is None and stand.status in (None, "saved") and not stand.carried
-                and (previous is None or role.first_seen >= rank_input.scan_date))
+                and (previous is None or role.first_seen >= rank_input.scan_date)
+                and (seen_today is None or seen_today.isdisjoint(ids)))
 
     return previous, [r for tier in ("A", "B") for r in by_tier[tier] if is_new(r)]
+
+
+def since_words(previous: str, scan_date: str) -> str:
+    """The words before the earlier scan's date: its own day is "your earlier scan on", an earlier one "the scan of"."""
+    return "your earlier scan on" if previous == scan_date else "the scan of"
 
 
 def _newer_first(role: ScoredRole) -> int:
@@ -479,9 +525,32 @@ def _count_line(roles: list[ScoredRole], plan: dict, listed: set[str], collapse:
     return f"{len(roles)} {'role' if len(roles) == 1 else 'roles'}{why}.{top}"
 
 
+def _rest_line(left_out: int, hidden: int, scan_date: str) -> str:
+    """The limited view's line about the tier A and B roles it does not print: the entries the
+    ranked file lists beyond it, then the roles one_per_company lists under their company's entry.
+    The entries printed plus both counts are the funnel's tier A plus tier B. The last sentence
+    names the two places that list those roles one by one: the board lists every tier A and B role
+    (tier C stays off it, and a role the user archived is only counted there), the CSV every role."""
+    stem = f"ranked/ranked-{md_escape(scan_date)}"
+    parts = []
+    if left_out:
+        parts.append(f"{left_out} more tier A and B roles are listed in full in {stem}.md."
+                     if left_out > 1 else f"1 more tier A or B role is listed in full in {stem}.md.")
+    if hidden:
+        if left_out:
+            who = "1 other is" if hidden == 1 else f"{hidden} others are"
+        else:
+            who = ("1 more tier A or B role is" if hidden == 1
+                   else f"{hidden} more tier A and B roles are")
+        parts.append(f"{who} not listed in full, because a company is listed once, with its best role.")
+    return " ".join([*parts, f"Every tier A and B role is on your board and in {stem}.csv."])
+
+
 def _markdown(rank_input: RankInput, ordered: list[ScoredRole], plan: dict,
               also: dict[str, list[ScoredRole]], funnel: dict, reasons: list[dict],
-              closed: list[dict], criteria: dict) -> str:
+              closed: list[dict], criteria: dict, limit: int | None = None) -> str:
+    """The ranked Markdown. With a limit, tiers A and B print at most that many entries between
+    them, one line counts the rest, and the text ends after the top reasons."""
     meanings = {t["id"]: str(t.get("meaning", "")) for t in criteria["tiers"]}
     by_tier = tiered(ordered, criteria)
     lines = ["# Ranked roles", "",
@@ -491,6 +560,7 @@ def _markdown(rank_input: RankInput, ordered: list[ScoredRole], plan: dict,
         lines += [NO_ROLES_PASSED, ""]
     listed = {r.company.casefold() for r in ordered if plan[r.role_id][0]}
     collapse = _one_per_company_on(criteria)
+    printed = left_out = 0
     for tier in ("A", "B"):
         lines += [f"## {tier}", "", md_escape(meanings.get(tier, "")), ""]
         shown = [r for r in by_tier[tier] if plan[r.role_id][0]]
@@ -499,8 +569,15 @@ def _markdown(rank_input: RankInput, ordered: list[ScoredRole], plan: dict,
         elif not shown:
             lines += [_count_line(by_tier[tier], plan, listed, collapse), ""]
         for role in shown:
+            if limit is not None and printed >= limit:
+                left_out += 1
+                continue
+            printed += 1
             held = is_held(role, tier, criteria)
             lines += _role_block(role, tier, plan[role.role_id][1], held, also.get(role.role_id))
+    hidden = sum(1 for tier in ("A", "B") for r in by_tier[tier] if not plan[r.role_id][0])
+    if limit is not None and (left_out or hidden):
+        lines += [_rest_line(left_out, hidden, rank_input.scan_date), ""]
     c_head = _count_line(by_tier["C"], plan, listed, collapse) if by_tier["C"] else "0 roles."
     lines += ["## C", "", md_escape(meanings.get("C", "")), "", c_head, ""]
     top_c = [r for r in by_tier["C"] if plan[r.role_id][0]]
@@ -508,7 +585,9 @@ def _markdown(rank_input: RankInput, ordered: list[ScoredRole], plan: dict,
     lines += ["## Funnel", "", funnel_text(funnel), ""]
     if reasons:
         lines += ["Top reasons roles were filtered out:"]
-        lines += [f"- {md_escape(r['label'])}: {r['count']}" for r in reasons] + [""]
+        lines += [reason_line(r) for r in reasons] + [""]
+    if limit is not None:
+        return "\n".join(lines)
     if closed:
         noun = "role" if len(closed) == 1 else "roles"
         lines += ["## Closed roles", "", f"{len(closed)} {noun} closed since your last scan", ""]
@@ -596,9 +675,9 @@ def _csv(ordered: list[ScoredRole], criteria: dict) -> str:
 
 def write_ranked(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
                  criteria: dict) -> list[str]:
-    """Write the three ranked files, the funnel file, the rejected list and board.html from one
-    scored list; returns their data-folder paths, sorted. rank calls this one writer, so the six
-    files cannot disagree."""
+    """Write the three ranked files, the top view, the funnel file, the rejected list and
+    board.html from one scored list; returns their data-folder paths, sorted. rank calls this one
+    writer, so the seven files cannot disagree."""
     from jobsearch import board, summaries, tracker  # here, not at the top: all three import this module
 
     ordered = _ordered(scored)
@@ -610,6 +689,10 @@ def write_ranked(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
     stem = f"{ranked}/ranked-{rank_input.scan_date}"
     fsio.write_text_atomic(folder / f"{stem}.md", _markdown(
         rank_input, ordered, plan, also, funnel, reasons, closed, criteria))
+    top_path = f"{ranked}/top-{rank_input.scan_date}.md"
+    fsio.write_text_atomic(folder / top_path, _markdown(
+        rank_input, ordered, plan, also, funnel, reasons, closed, criteria,
+        limit=summaries.NEW_SHOWN))
     fsio.write_json_atomic(folder / f"{stem}.json", _json_payload(
         rank_input, scored, ordered, plan, funnel, closed, criteria, tracker.read_changes(folder)[0],
         roles_store.load_roles(folder)))
@@ -627,11 +710,11 @@ def write_ranked(folder: Path, rank_input: RankInput, scored: list[ScoredRole],
     fsio.write_text_atomic(folder / board_path,
                            board.render_board(folder, rank_input, scored, criteria))
     return sorted([board_path, funnel_path, f"{stem}.csv", f"{stem}.json", f"{stem}.md",
-                   rejected_path])
+                   rejected_path, top_path])
 
 
 def rank_folder(folder: Path) -> tuple[RankInput, list[ScoredRole], dict, list[str]]:
-    """Score the latest scan against the criteria and write the six ranked files. rank and track
+    """Score the latest scan against the criteria and write the seven ranked files. rank and track
     both call this, so the files and the board are rebuilt one way. Returns the rank input, the
     scored roles, the criteria and the data-folder paths written."""
     criteria = criteria_store.load_criteria(folder)

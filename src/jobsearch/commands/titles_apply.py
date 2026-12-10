@@ -35,10 +35,6 @@ NAME = "titles-apply"
 HELP = "Write the job title families you approved into your scoring config."
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    workspace.add_folder_args(parser)
-
-
 def run(args: argparse.Namespace) -> Result:
     folder, warnings = workspace.require(NAME, args)
     config = criteria_store.load_criteria(folder)
